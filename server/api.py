@@ -56,12 +56,11 @@ def create_app(store: Store | None = None, personal: bool = False) -> Flask:
 
     def render(recipe: dict) -> dict:
         level = number("detail_level", 0)
-        out = store.local_photos(recipe, base_url())
         if level == 0:
-            return {k: v for k, v in out.items() if k in LEVEL_0}
-        if level == 1:
-            return {k: v for k, v in out.items() if k not in FULL_ONLY}
-        return out
+            recipe = {k: v for k, v in recipe.items() if k in LEVEL_0}
+        elif level == 1:
+            recipe = {k: v for k, v in recipe.items() if k not in FULL_ONLY}
+        return store.local_photos(recipe, base_url())
 
     @app.get("/publisher/recipev3/")
     def recipes():

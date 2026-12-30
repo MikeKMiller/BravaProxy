@@ -82,7 +82,8 @@ def grab(ip: str, port: int) -> str:
             s.settimeout(READ_TIMEOUT)
             if tls:
                 try:
-                    with ssl._create_unverified_context().wrap_socket(s, server_hostname=ip) as ts:
+                    # server_hostname=None: an IP literal is not a valid SNI name.
+                    with ssl._create_unverified_context().wrap_socket(s, server_hostname=None) as ts:
                         return "TLS " + (ts.version() or "")
                 except ssl.SSLError as e:
                     return f"TLS ({e.reason})"
