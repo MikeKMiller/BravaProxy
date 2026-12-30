@@ -38,6 +38,9 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      # AI recipe generation
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GENERATE_MODEL: ${GENERATE_MODEL:-}
     volumes:
       - ./recipes.db:/archive/recipes.db:ro
       - ./data:/data

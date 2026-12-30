@@ -133,4 +133,4 @@ Unraid and for a public server: [docs/server.md](docs/server.md).
 | 1: Capture | **In progress** | Find out whether the oven accepts our certificate; record its traffic |
 | 2: Archive | Done | Catalogue, photos, presets and v2 recipes |
 | 3: Local server | **In progress** | Recipe API and management page work; alerts and a live link are built; login and home are not, and no oven has been tested. Plan for login: [docs/server.md](docs/server.md#local-login-planned) |
-| 4: New recipes | Pending | Generate cook programs with AI |
+| 4: New recipes | **In progress** | Generate recipes, cook program included, with Claude (admin: Generate with AI) |
