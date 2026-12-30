@@ -60,7 +60,8 @@ Hosts the oven calls, from the Technitium log in `brava_query_logs.csv`:
 If the oven rejects our certificate, check whether it will instead let us in directly. From the
 capture PC:
 
-    python tools/ovenscan.py
+    python tools/ovenscan.py           # the usual shell/debug/admin ports
+    python tools/ovenscan.py --all     # every TCP port, 1-65535 (a few minutes)
 
 The oven runs embedded Linux, so an open shell or debug port would let us install our certificate
 or change its servers on the oven itself. It only reads; it changes nothing.
