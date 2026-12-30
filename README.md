@@ -57,6 +57,14 @@ Hosts the oven calls, from the Technitium log in `brava_query_logs.csv`:
    - **REJECTED OUR CERT**: the oven checks certificates. After 3 rejections per host the proxy
      passes that host through untouched so the oven keeps working. Capture the app instead.
 
+If the oven rejects our certificate, check whether it will instead let us in directly. From the
+capture PC:
+
+    python tools/ovenscan.py
+
+The oven runs embedded Linux, so an open shell or debug port would let us install our certificate
+or change its servers on the oven itself. It only reads; it changes nothing.
+
 To undo everything: `python tools/technitium.py remove`. While the override is active the oven
 depends on this machine being up.
 

@@ -115,5 +115,11 @@ over a `BravaOS_1.1` root filesystem. So a certificate can't be installed the wa
 
 `GET https://prefs.brava.com/settings` returns `cohortIndex`,
 `https://update.bravacontent.com/ota/oven/prod.json`: the package versions for each group of ovens
-(**verified**, they match a real oven's About page). `cookdata` is a recipe data package stored on
-the oven, so it may keep some built-in cooks without the cloud.
+(**verified**, they match a real oven's About page). `cookdata` is the recipe index (`packages.bravacontent.com/recipe-index/index-<sha>.json`,
+**verified**), so the oven may keep some built-in cooks without the cloud. The flashable packages
+(`ovenui`, `core`, `devicenet`, `vision`, `bambino`, `radar*`, `fluent-bit`) are not openly
+downloadable and probably need the oven's own credentials.
+
+Because it is Linux, the oven may expose a shell or debug port on the network. `tools/ovenscan.py`
+checks for one; an open port would let us install a certificate or change its servers on the oven
+rather than through DNS.
