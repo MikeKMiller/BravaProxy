@@ -6,25 +6,67 @@ All traffic is written to capture.db (SQLite) in the project root.
 Brava-related requests are highlighted in the console.
 WebSocket frames are captured separately — live cook status almost certainly
 arrives over a WebSocket connection.
+
+Two things keep DNS-redirect capture working:
+  * Brava hosts are resolved over DNS-over-HTTPS, not the local DNS server,
+    which points them back at this machine.
+  * If a client keeps rejecting our certificate, its connections to that host
+    are tunnelled untouched so the oven keeps working. Both outcomes are stored
+    in tls_events; see `python proxy/viewer.py tls`.
 """
 
+import asyncio
+import ipaddress
 import json
 import sqlite3
+import time
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from mitmproxy import ctx, http
+from mitmproxy import ctx, http, tls
+from mitmproxy.proxy import server_hooks
 
 DB_PATH = Path(__file__).parent.parent / "capture.db"
 
 # Seed list — will grow automatically as we see new domains
 BRAVA_KEYWORDS = ["brava"]
 
+DOH_URLS = [
+    "https://cloudflare-dns.com/dns-query",
+    "https://dns.google/resolve",
+    "https://1.1.1.1/dns-query",  # in case a blocklist drops the DoH hostnames
+]
+DNS_TTL = 60  # Brava's records use a 60s TTL and do rotate
+
+# Rejected handshakes (with no success) before we stop intercepting a client+host
+TLS_FAILURE_LIMIT = 3
+
+
+def resolve_public(host: str) -> str:
+    """Look up an A record without using this machine's DNS server."""
+    last_error = None
+    for base in DOH_URLS:
+        req = urllib.request.Request(f"{base}?name={host}&type=A",
+                                     headers={"accept": "application/dns-json"})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                for answer in json.load(r).get("Answer", []):
+                    if answer["type"] == 1:
+                        return answer["data"]
+            last_error = "no A record"
+        except (OSError, ValueError) as e:
+            last_error = e
+    raise LookupError(f"cannot resolve {host}: {last_error}")
+
 
 class BravaCapture:
     def __init__(self):
         self.db = sqlite3.connect(str(DB_PATH), check_same_thread=False)
         self._init_db()
+        self._dns: dict[str, tuple[float, str]] = {}
+        self._tls_failures: dict[tuple[str, str], int] = {}
+        self._tls_ok: set[tuple[str, str]] = set()
         ctx.log.info(f"BravaProxy: writing captures to {DB_PATH}")
 
     def _init_db(self):
@@ -61,6 +103,15 @@ class BravaCapture:
                 is_brava      INTEGER DEFAULT 0
             );
 
+            CREATE TABLE IF NOT EXISTS tls_events (
+                id      INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts      TEXT NOT NULL,
+                client  TEXT NOT NULL,
+                sni     TEXT NOT NULL,
+                event   TEXT NOT NULL,  -- 'intercepted', 'rejected' or 'passthrough'
+                detail  TEXT
+            );
+
             CREATE INDEX IF NOT EXISTS idx_captures_host     ON captures(host);
             CREATE INDEX IF NOT EXISTS idx_captures_is_brava ON captures(is_brava);
             CREATE INDEX IF NOT EXISTS idx_captures_ts       ON captures(ts);
@@ -80,6 +131,68 @@ class BravaCapture:
             ON CONFLICT(domain) DO UPDATE SET
                 request_count = request_count + 1
         """, (host, ts, 1 if is_brava else 0))
+
+    # ── Upstream DNS ──────────────────────────────────────────────────────────
+
+    async def server_connect(self, data: server_hooks.ServerConnectionHookData):
+        host, port = data.server.address[:2]
+        if not self._is_brava(host):
+            return
+        try:
+            ipaddress.ip_address(host)
+            return
+        except ValueError:
+            pass
+        cached = self._dns.get(host)
+        if not cached or time.monotonic() - cached[0] > DNS_TTL:
+            try:
+                cached = (time.monotonic(), await asyncio.to_thread(resolve_public, host))
+                self._dns[host] = cached
+            except LookupError as e:
+                if not cached:
+                    # Falling back to local DNS could loop straight back to us
+                    ctx.log.error(f"[BRAVA DNS] {e}")
+                    data.server.error = str(e)
+                    return
+        data.server.address = (cached[1], port)
+
+    # ── TLS ───────────────────────────────────────────────────────────────────
+
+    def _tls_event(self, key: tuple[str, str], event: str, detail: str = ""):
+        self.db.execute(
+            "INSERT INTO tls_events (ts, client, sni, event, detail) VALUES (?, ?, ?, ?, ?)",
+            (datetime.now(timezone.utc).isoformat(), *key, event, detail))
+        self.db.commit()
+
+    def tls_clienthello(self, data: tls.ClientHelloData):
+        sni = data.client_hello.sni or ""
+        key = (data.context.client.peername[0], sni)
+        if not sni or self._tls_failures.get(key, 0) < TLS_FAILURE_LIMIT:
+            return
+        if data.context.server.address is None:  # DNS-redirected, not via CONNECT
+            data.context.server.address = (sni, 443)
+        data.ignore_connection = True
+        self._tls_event(key, "passthrough")
+
+    def tls_established_client(self, data: tls.TlsData):
+        key = (data.context.client.peername[0], data.conn.sni or "")
+        self._tls_failures.pop(key, None)
+        if key not in self._tls_ok:
+            self._tls_ok.add(key)
+            self._tls_event(key, "intercepted")
+            if self._is_brava(key[1]):
+                ctx.log.info(f"[BRAVA TLS] {key[0]} ACCEPTED our certificate for {key[1]}")
+
+    def tls_failed_client(self, data: tls.TlsData):
+        key = (data.context.client.peername[0], data.conn.sni or "")
+        self._tls_event(key, "rejected", data.conn.error or "")
+        if key in self._tls_ok:
+            return
+        self._tls_failures[key] = n = self._tls_failures.get(key, 0) + 1
+        ctx.log.warn(f"[TLS] {key[0]} rejected our certificate for {key[1] or '(no SNI)'}"
+                     f" ({n}x): {data.conn.error}")
+        if n == TLS_FAILURE_LIMIT:
+            ctx.log.warn(f"[TLS] passing {key[1]} through unread for {key[0]} until restart")
 
     # ── HTTP ──────────────────────────────────────────────────────────────────
 
