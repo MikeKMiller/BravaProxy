@@ -13,3 +13,9 @@ venv/
 data/
 server/static/recipe-images/*
 !server/static/recipe-images/.gitkeep
+
+# Local-only: personal network data and machine/editor noise
+brava_query_logs.csv
+.claude/settings.local.json
+desktop.ini
+*/desktop.ini
