@@ -11,3 +11,5 @@ venv/
 
 # Recipe server
 data/
+server/static/recipe-images/*
+!server/static/recipe-images/.gitkeep

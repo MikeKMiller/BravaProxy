@@ -11,7 +11,11 @@ Usage:
     python tools/archive.py --login         # also save presets, v2 recipes and your account:
                                             # favorites, own recipes, cook history, preferences
     python tools/archive.py --limit 50      # quick trial
+    python tools/archive.py --extract-images  # move photos inside recipes.db out to files
     python tools/archive.py --stats         # summarize recipes.db
+
+Photos are files in server/static/recipe-images (or IMAGES_DIR); recipes.db keeps
+each photo's original URL and its file name.
 
 --login uses BRAVA_USER and BRAVA_PASS from the environment or .env, and prompts
 for whichever is missing. They are sent only to Brava's API, and this script does
@@ -29,6 +33,7 @@ import sqlite3
 import sys
 import time
 from collections import Counter
+from contextlib import closing
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
@@ -38,12 +43,14 @@ import requests
 
 import technitium  # noqa: F401  (importing it loads .env)
 
+sys.path.insert(0, str(Path(__file__).parent.parent))
+from server.store import PHOTO_KEYS, image_id, images_dir, save_photo  # noqa: E402
+
 DB_PATH = Path(__file__).parent.parent / "recipes.db"
 API = "https://api-94063.brava.com"
 PREFS = "https://prefs.brava.com"
 CATALOGUE = f"{API}/publisher/recipev3/"
 PRESET_BATCH = 20
-IMAGE_KEYS = {"photo", "image", "setup_photo"}
 IMAGE_HOSTS = {"bravacms-publisher-prod.s3.amazonaws.com", "images.bravacontent.com",
                "ugc-prod.bravacontent.com"}
 PAGE_SIZE = 25
@@ -72,7 +79,7 @@ def open_db() -> sqlite3.Connection:
             json TEXT NOT NULL, fetched_at TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS images (
-            url TEXT PRIMARY KEY, content_type TEXT, data BLOB NOT NULL
+            url TEXT PRIMARY KEY, content_type TEXT, path TEXT NOT NULL
         );
         -- kind: 'preset' (id like preset_1147_1178), 'preset_list' or 'recipe_v2'
         CREATE TABLE IF NOT EXISTS extras (
@@ -127,7 +134,7 @@ def image_urls(db) -> set[str]:
         elif isinstance(node, list):
             for v in node:
                 walk(v, key)
-        elif (key in IMAGE_KEYS and isinstance(node, str)
+        elif (key in PHOTO_KEYS and isinstance(node, str)
               and urlsplit(node).scheme == "https" and urlsplit(node).hostname in IMAGE_HOSTS):
             found.add(node)
 
@@ -137,16 +144,69 @@ def image_urls(db) -> set[str]:
     return found
 
 
+def has_blobs(db) -> bool:
+    return "data" in {c[1] for c in db.execute("PRAGMA table_info(images)")}
+
+
+def extract_images(db, edits_db: Path):
+    """Move photos from the databases to files and point the databases at them.
+    A database changes only after all its photos are safely written."""
+    edits_db = Path(edits_db)
+    folder = images_dir()
+    if has_blobs(db):
+        total = db.execute("SELECT COUNT(*) FROM images").fetchone()[0]
+        print(f"extracting {total} photos to {folder}")
+        files = []
+        for n, (url, kind, data) in enumerate(db.execute("SELECT url, content_type, data FROM images"), 1):
+            files.append((url, kind, save_photo(folder, image_id(url), data)))
+            if n % 500 == 0 or n == total:
+                print(f"  {n}/{total}", flush=True)
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            if db.execute("SELECT COUNT(*) FROM images").fetchone()[0] != len(files):
+                raise RuntimeError("recipes.db changed during the extraction; run it again")
+            db.execute("CREATE TABLE images_new (url TEXT PRIMARY KEY, content_type TEXT, path TEXT NOT NULL)")
+            db.executemany("INSERT INTO images_new VALUES (?, ?, ?)", files)
+            db.execute("DROP TABLE images")
+            db.execute("ALTER TABLE images_new RENAME TO images")
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+        print("shrinking recipes.db")
+        db.execute("VACUUM")
+    if edits_db.is_file():  # photos uploaded in the admin
+        with closing(sqlite3.connect(edits_db, timeout=30)) as edits:
+            if not edits.execute("SELECT 1 FROM sqlite_master WHERE name = 'images'").fetchone():
+                return
+            ids = [i for (i,) in edits.execute("SELECT id FROM images")]
+            for iid in ids:
+                save_photo(folder, iid, edits.execute("SELECT data FROM images WHERE id = ?", (iid,)).fetchone()[0])
+            edits.executemany("DELETE FROM images WHERE id = ?", [(i,) for i in ids])
+            edits.commit()
+            if ids:
+                print(f"extracted {len(ids)} uploaded photos")
+                edits.execute("VACUUM")
+
+
+def saved_images(db) -> set[str]:
+    if has_blobs(db):
+        return {u for (u,) in db.execute("SELECT url FROM images")}
+    folder = images_dir()
+    return {u for u, name in db.execute("SELECT url, path FROM images") if (folder / name).is_file()}
+
+
 def archive_images(db, session):
     urls = image_urls(db)
-    have = {u for (u,) in db.execute("SELECT url FROM images")}
+    have = saved_images(db)
     todo = sorted(u for u in urls - have if u)
     failed = 0
     for n, url in enumerate(todo, 1):
         try:
             r = fetch(session, url)
             db.execute("INSERT OR REPLACE INTO images VALUES (?, ?, ?)",
-                       (url, r.headers.get("content-type"), r.content))
+                       (url, r.headers.get("content-type"),
+                        save_photo(images_dir(), image_id(url), r.content)))
             db.commit()
         except (RuntimeError, requests.RequestException) as e:
             failed += 1
@@ -337,7 +397,8 @@ def stats(db):
             step_types[step.get("type")] += 1
             if step.get("type") == "preset":
                 presets.add(str(step.get("id")))
-    images = db.execute("SELECT COUNT(*) FROM images").fetchone()[0]
+    have = saved_images(db)
+    images = len(have)
     print(f"{total} recipes, {images} images; {runnable} have a cook program "
           f"({scripted} with a heater script)")
     print(f"recipe types: {dict(types)}")
@@ -351,7 +412,6 @@ def stats(db):
     if listed:
         print(f"presets in Brava's list: {len(listed)}, without details: {len(listed - saved)}")
     urls = image_urls(db)
-    have = {u for (u,) in db.execute("SELECT url FROM images")}
     print(f"photos known: {len(urls)}, missing: {len(urls - have)}"
           + ("; use --images" if urls - have else ""))
     for kind, n in db.execute("SELECT kind, COUNT(*) FROM extras GROUP BY kind"):
@@ -364,6 +424,8 @@ def stats(db):
 def main():
     parser = argparse.ArgumentParser(description="Archive Brava's published recipes")
     parser.add_argument("--images", action="store_true", help="also download photos")
+    parser.add_argument("--extract-images", action="store_true",
+                        help="only move photos inside the databases out to files")
     parser.add_argument("--login", action="store_true",
                         help="log in to also save presets, v2 recipes and your account data")
     parser.add_argument("--limit", type=int, help="stop after this many recipes")
@@ -371,7 +433,9 @@ def main():
     args = parser.parse_args()
     db = open_db()
     ok = True
-    if not args.stats:
+    if args.extract_images or (args.images and not args.stats):
+        extract_images(db, Path(os.environ.get("EDITS_DB") or DB_PATH.parent / "data" / "edits.db"))
+    if not args.stats and not args.extract_images:
         account = login() if args.login else None  # fail early on a bad password
         session = requests.Session()
         archive_recipes(db, session, args.limit)

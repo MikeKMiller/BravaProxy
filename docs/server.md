@@ -9,7 +9,8 @@ Serves the archived recipes in Brava's v3 format, with a private web page to man
 | `server.combined` | Both in one app, admin at `/admin`. For home use |
 
 Your changes go to `data/edits.db`. `recipes.db` is never modified, so any recipe can go back to
-Brava's original and re-running `tools/archive.py` keeps your edits. **Back up `data/`.**
+Brava's original and re-running `tools/archive.py` keeps your edits. **Back up `data/`
+and `server/static/recipe-images/`**, which holds Brava's photos and the ones you upload.
 
 ## What it does and does not replace
 
@@ -98,7 +99,7 @@ Favorites and private recipes should require this login once it exists.
 
 1. Create a **Python application** project from this repository. Use `server.combined:app` as the
    application, the **Flask** preset and **Production** mode.
-2. Copy `recipes.db` into the project folder.
+2. Copy `recipes.db` into the project folder, and the photos into `server/static/recipe-images/`.
 3. In the project terminal:
 
        python -m venv .venv
@@ -118,7 +119,7 @@ this project: it would expose the admin too.
 Envoryx is meant for development, so use `compose.yaml` on DigitalOcean:
 
     cp .env.example .env     # set ADMIN_PASSWORD and PUBLIC_URL
-    mkdir -p data && sudo chown 99:100 data
+    mkdir -p data && sudo chown 99:100 data server/static/recipe-images
     docker compose up -d --build
 
 - API on port 8000. Put an HTTPS reverse proxy (Caddy, nginx) in front of it.

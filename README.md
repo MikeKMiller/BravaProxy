@@ -113,6 +113,14 @@ history, preferences and profile, stored under your Brava account ID. It uses `B
 environment or `.env`, or asks for them. The final summary lists anything missing. A full run on
 2026-12-30 saved 1269 recipes, 1105 photos, 134 presets and 973 v2 recipes (2.4 GB). Leave `--login` off to save only the public catalogue. API details: [docs/api.md](docs/api.md).
 
+Photos are saved as files in `server/static/recipe-images/` (set `IMAGES_DIR` to move them), and
+`recipes.db` stores each photo's file name. If your `recipes.db` is from before this and has the
+photos inside it, move them out without downloading anything:
+
+    python tools/archive.py --extract-images
+
+This needs free disk space about the size of `recipes.db`, then shrinks it.
+
 ## Recipe server and management page
 
 Serves the archive and lets you edit recipes and categories behind a login. Setup for Envoryx on

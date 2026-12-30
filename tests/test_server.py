@@ -1,10 +1,15 @@
 import io
+import hashlib
 import json
 import re
 import sqlite3
+import sys
 import time
 
 import pytest
+
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).parent.parent / "tools"))
+import archive  # noqa: E402
 
 from server import admin, api, editing
 from server.store import Store, image_id
@@ -270,6 +275,55 @@ def test_photos(user, public):
         url = public.get(f"/publisher/recipev3/{rid}/").json["photo"]
         r = public.get(url)
         assert r.data == data and r.content_type == "image/jpeg"
+
+
+def test_every_photo_is_served_locally(paths, public):
+    db = sqlite3.connect(paths[0])
+    r = json.loads(db.execute("SELECT json FROM recipes WHERE id = 1").fetchone()[0])
+    r["setups"][0]["photo"] = PHOTO
+    r["instruction_sets"][0]["steps"][0]["image"] = PHOTO
+    r["raw_ingredients"] = [{"photo": "https://photos.example/missing.jpg"}]
+    db.execute("UPDATE recipes SET json = ? WHERE id = 1", (json.dumps(r),))
+    db.execute("INSERT INTO extras VALUES ('preset', 'preset_9', ?, '')", (json.dumps({"setups": [{"photo": PHOTO}]}),))
+    db.commit()
+    db.close()
+    got = public.get("/publisher/recipev3/1/?detail_level=2").json
+    local = "http://localhost/images/" + image_id(PHOTO)
+    assert got["photo"] == got["setups"][0]["photo"] == got["instruction_sets"][0]["steps"][0]["image"] == local
+    assert got["raw_ingredients"][0]["photo"] == "https://photos.example/missing.jpg"
+    assert public.get("/cooking/preset/?preset_ids=9").json[0]["setups"][0]["photo"] == local
+
+
+def test_extracting_photos(paths, make, public, tmp_path, monkeypatch):
+    make()  # creates edits.db
+    upload = JPEG + b"upload"
+    uid = hashlib.sha256(upload).hexdigest()
+    edits = sqlite3.connect(paths[1])
+    edits.execute("INSERT INTO images VALUES (?, 'image/jpeg', ?)", (uid, upload))
+    edits.commit()
+    db = sqlite3.connect(paths[0])
+    assert public.get(f"/images/{image_id(PHOTO)}").data == JPEG  # works before
+
+    monkeypatch.setattr(archive, "save_photo", lambda *a: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        archive.extract_images(db, paths[1])
+    assert archive.has_blobs(db)  # a failure leaves the database alone
+    monkeypatch.undo()
+    monkeypatch.setenv("IMAGES_DIR", str(tmp_path / "images"))
+
+    for _ in range(2):  # safe to run again
+        archive.extract_images(db, paths[1])
+    name = image_id(PHOTO) + ".jpg"
+    assert db.execute("SELECT * FROM images").fetchall() == [(PHOTO, "image/jpeg", name)]
+    assert edits.execute("SELECT COUNT(*) FROM images").fetchone() == (0,)
+    assert sorted(p.name for p in (tmp_path / "images").iterdir()) == sorted([name, uid + ".jpg"])
+    for iid, data in ((image_id(PHOTO), JPEG), (uid, upload)):
+        r = public.get(f"/images/{iid}")
+        assert r.data == data and r.content_type == "image/jpeg" and "immutable" in r.headers["Cache-Control"]
+    (tmp_path / "images" / name).unlink()
+    assert archive.saved_images(db) == set()  # --images will fetch it again
+    assert public.get(f"/images/{image_id(PHOTO)}").status_code == 404
+    assert public.get("/images/..%5Cadmin").status_code == 404
 
 
 def test_titles_are_escaped(user):
