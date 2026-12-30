@@ -8,10 +8,10 @@ With personal=True (server.combined only) it also serves favorites and private r
 import os
 from urllib.parse import urlencode
 
-from flask import Flask, Response, abort, jsonify, request
+from flask import Flask, Response, abort, jsonify, request, send_file
 
 from . import personal as accounts
-from .store import Store, image_id, sniff_image
+from .store import Store, sniff_image
 
 MAX_LIMIT = 100
 # What the real API leaves out at lower detail levels
@@ -22,10 +22,12 @@ FULL_ONLY = {"setups", "raw_ingredients", "cookware", "cookables", "cookable_set
 
 
 def image_response(store: Store, iid: str) -> Response:
-    data = store.image(iid)
-    if data is None:
+    if path := store.image_file(iid):
+        r = send_file(path.resolve())
+    elif data := store.image(iid):
+        r = Response(data, content_type=sniff_image(data) or "application/octet-stream")
+    else:
         abort(404)
-    r = Response(data, content_type=sniff_image(data) or "application/octet-stream")
     r.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     r.headers["X-Content-Type-Options"] = "nosniff"
     return r
@@ -54,9 +56,7 @@ def create_app(store: Store | None = None, personal: bool = False) -> Flask:
 
     def render(recipe: dict) -> dict:
         level = number("detail_level", 0)
-        out = dict(recipe)
-        if store.has_photo(out.get("photo")):
-            out["photo"] = f"{base_url()}/images/{image_id(out['photo'])}"
+        out = store.local_photos(recipe, base_url())
         if level == 0:
             return {k: v for k, v in out.items() if k in LEVEL_0}
         if level == 1:
@@ -104,7 +104,8 @@ def create_app(store: Store | None = None, personal: bool = False) -> Flask:
     @app.get("/cooking/preset/")
     def presets():
         ids = request.args.get("preset_ids")
-        return jsonify(store.presets(ids.split(",")[:MAX_LIMIT] if ids else None))
+        found = store.presets(ids.split(",")[:MAX_LIMIT] if ids else None)
+        return jsonify(store.local_photos(found, base_url()))
 
     @app.get("/images/<iid>")
     def image(iid):

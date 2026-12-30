@@ -6,9 +6,11 @@ services:
     ports: ["8000:8000"]
     environment:
       PUBLIC_URL: ${PUBLIC_URL:-}
+      IMAGES_DIR: /images
     volumes:
       - ./recipes.db:/archive/recipes.db:ro
       - ./data:/data:ro
+      - ./server/static/recipe-images:/images:ro
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
@@ -24,6 +26,7 @@ services:
     environment:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
       ADMIN_TOTP_SECRET: ${ADMIN_TOTP_SECRET:-}
+      IMAGES_DIR: /images
       TRUST_PROXY: ${TRUST_PROXY:-0}
       ALLOW_HTTP: ${ALLOW_HTTP:-0}
       LINK_PORT: ${LINK_PORT:-}
@@ -38,6 +41,7 @@ services:
     volumes:
       - ./recipes.db:/archive/recipes.db:ro
       - ./data:/data
+      - ./server/static/recipe-images:/images
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]

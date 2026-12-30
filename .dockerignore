@@ -2,3 +2,4 @@
 !server
 !requirements-server.txt
 **/__pycache__
+server/static/recipe-images

@@ -13,6 +13,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import threading
 import uuid
@@ -23,6 +24,8 @@ from pathlib import Path
 ROOT = Path(__file__).parent.parent
 FIRST_LOCAL_ID = 9_000_000  # well above Brava's ids
 UPLOAD = "upload:"
+PHOTO_KEYS = {"photo", "image", "setup_photo"}
+PHOTO_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/tiff": "tif"}
 
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
@@ -84,6 +87,28 @@ def sniff_image(data: bytes) -> str | None:
     return None
 
 
+def images_dir() -> Path:
+    return Path(os.environ.get("IMAGES_DIR") or ROOT / "server" / "static" / "recipe-images")
+
+
+def save_photo(folder: Path, iid: str, data: bytes) -> str:
+    """Write a photo as <id>.<type> and return the file name. Never leaves a partial file."""
+    name = f"{iid}.{PHOTO_TYPES.get(sniff_image(data), 'bin')}"
+    path = folder / name
+    if not (path.is_file() and path.stat().st_size == len(data)):
+        folder.mkdir(parents=True, exist_ok=True)
+        partial = folder / f"{name}.{uuid.uuid4().hex}.partial"
+        try:
+            with open(partial, "wb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            partial.replace(path)
+        finally:
+            partial.unlink(missing_ok=True)
+    return name
+
+
 class Snapshot:
     """The archive with all edits applied."""
 
@@ -114,10 +139,11 @@ class Snapshot:
 
 
 class Store:
-    def __init__(self, recipes_db=None, edits_db=None, writable=False):
+    def __init__(self, recipes_db=None, edits_db=None, writable=False, images=None):
         self.recipes_db = Path(recipes_db or os.environ.get("RECIPES_DB") or ROOT / "recipes.db")
         self.edits_db = Path(edits_db or os.environ.get("EDITS_DB") or ROOT / "data" / "edits.db")
         self.writable = writable
+        self._images = Path(images) if images else None
         self._lock = threading.Lock()
         self._base_stamp = self._stamp = self._snapshot = None
         if not self.recipes_db.is_file():
@@ -166,7 +192,10 @@ class Store:
     def _load_base(self):
         with closing(self._read(self.recipes_db)) as db:
             self._base = {rid: json.loads(j) for rid, j in db.execute("SELECT id, json FROM recipes")}
-            self._photos = {image_id(u): u for (u,) in db.execute("SELECT url FROM images")}
+            columns = {c[1] for c in db.execute("PRAGMA table_info(images)")}
+            # id -> (url, file name). Archives from before photos were files have no name.
+            self._photos = {image_id(u): (u, name) for u, name in db.execute(
+                f"SELECT url, {'path' if 'path' in columns else 'NULL'} FROM images")}
         self._base_categories = {
             t["name"]: {k: t.get(k) or "" for k in ("name", "filter_operation", "notes")}
             for r in self._base.values() for t in r.get("tags") or []}
@@ -178,11 +207,39 @@ class Store:
     def has_photo(self, url: str | None) -> bool:
         return bool(url) and (url.startswith(UPLOAD) or image_id(url) in self._photos)
 
+    @property
+    def images(self) -> Path:
+        return self._images or images_dir()
+
+    def local_photos(self, node, base: str, key: str = ""):
+        """A copy with every photo we have, at any depth, pointing at this server."""
+        if not key:
+            self.snapshot()
+        if isinstance(node, dict):
+            return {k: v if k == "author" else self.local_photos(v, base, k) for k, v in node.items()}
+        if isinstance(node, list):
+            return [self.local_photos(v, base, key or "-") for v in node]
+        if key in PHOTO_KEYS and isinstance(node, str) and self.has_photo(node):
+            return f"{base}/images/{image_id(node)}"
+        return node
+
+    def image_file(self, iid: str) -> Path | None:
+        self.snapshot()
+        if not re.fullmatch("[0-9a-f]{64}", iid):
+            return None
+        name = self._photos.get(iid, (None, None))[1]
+        names = [name] if name else [f"{iid}.{ext}" for ext in PHOTO_TYPES.values()]
+        return next((p for n in names if (p := self.images / n).is_file()), None)
+
     def image(self, iid: str) -> bytes | None:
+        """A photo still inside a database, from before photos were files."""
         self.snapshot()
         if iid in self._photos:
+            url, name = self._photos[iid]
+            if name:
+                return None
             with closing(self._read(self.recipes_db)) as db:
-                row = db.execute("SELECT data FROM images WHERE url = ?", (self._photos[iid],)).fetchone()
+                row = db.execute("SELECT data FROM images WHERE url = ?", (url,)).fetchone()
         elif self.edits_db.exists():
             with closing(self._read(self.edits_db)) as db:
                 row = db.execute("SELECT data FROM images WHERE id = ?", (iid,)).fetchone()
@@ -330,8 +387,7 @@ class Store:
         if kind not in ("image/jpeg", "image/png", "image/webp"):
             raise ValueError("photos must be JPEG, PNG or WebP")
         iid = hashlib.sha256(data).hexdigest()
-        with self.edit() as db:
-            db.execute("INSERT OR IGNORE INTO images VALUES (?, ?, ?)", (iid, kind, data))
+        save_photo(self.images, iid, data)
         return UPLOAD + iid
 
 
