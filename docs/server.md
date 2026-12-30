@@ -77,6 +77,27 @@ Everything the oven says is kept in `link_log` in `edits.db` (the last 1,000 ent
 tokens, and only the first of each stream of telemetry). That is the place to look if the oven
 connects but alerts don't arrive.
 
+## AI recipe generation
+
+The admin page has a **Generate with AI** box: describe a dish, and the server asks Claude for a
+recipe, then saves it as a draft for you to review. It is never published or run on its own.
+
+How it works:
+
+- Claude returns a small spec (title, ingredients, instructions and a list of cook steps). The
+  server builds the Brava recipe from that spec, so the model never writes Brava's full JSON.
+- The cook program is assembled from known step types (`preheat`, `bake`, `fry`, `sear`,
+  `pro_cook`, `pause`, `rest` and so on). Temperatures come back in Fahrenheit and are converted,
+  and every time, temperature and heater value is clamped to the oven-safe range.
+- The draft then passes through the same `validate()` gate as a hand-edited recipe, so anything out
+  of range is rejected rather than saved.
+- **The cook program runs real heaters.** A plausible program can still be wrong, so the first
+  instruction on every generated recipe reminds you to check its times and temperatures before you
+  cook, and nothing is published until you tick Published.
+
+Set `ANTHROPIC_API_KEY` in the environment (get one at console.anthropic.com). `GENERATE_MODEL`
+overrides the model; it defaults to a current Claude model.
+
 ## Local login (planned)
 
 Once the cloud is gone, the oven and app will have to sign in to this server instead.

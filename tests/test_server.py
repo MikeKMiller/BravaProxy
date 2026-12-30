@@ -277,6 +277,33 @@ def test_photos(user, public):
         assert r.data == data and r.content_type == "image/jpeg"
 
 
+def test_generate_creates_a_draft(user, monkeypatch):
+    import json as _json
+    from server import generate
+    salmon = {"title": "AI Salmon", "ingredients": [{"name": "salmon"}],
+              "instructions": [{"title": "Cook", "text": "Bake it."}],
+              "cook": [{"type": "bake", "seconds": 600, "temp_f": 375}]}
+    monkeypatch.setattr(generate, "ClaudeModel",
+                        lambda: type("M", (), {"complete": lambda self, s, u: _json.dumps(salmon)})())
+    r = user.post("/recipes/generate", prompt="salmon")
+    assert r.status_code == 302
+    rid = int(r.headers["Location"].rsplit("/", 1)[1].split("?")[0])
+    got = user.json(rid)
+    assert got["title"] == "AI Salmon" and got["pub_status"] == "D"
+    assert got["setups"][0]["custom_cook"]["procedure"]["steps"][0]["fixedTime"] == 600
+
+
+def test_generate_shows_errors(user, monkeypatch):
+    from server import generate
+    monkeypatch.setattr(generate, "ClaudeModel",
+                        lambda: type("M", (), {"complete": lambda self, s, u: (_ for _ in ()).throw(
+                            generate.GenerateError("Set ANTHROPIC_API_KEY on the server to generate recipes."))})())
+    r = user.post("/recipes/generate", prompt="salmon")
+    assert r.status_code == 400 and "ANTHROPIC_API_KEY" in r.text
+    r2 = user.post("/recipes/generate", prompt="")
+    assert r2.status_code == 400 and "what to cook" in r2.text.lower()
+
+
 def test_every_photo_is_served_locally(paths, public):
     db = sqlite3.connect(paths[0])
     r = json.loads(db.execute("SELECT json FROM recipes WHERE id = 1").fetchone()[0])
