@@ -32,6 +32,31 @@ probably need some of these.
 
 Drafts are not served. Two archived recipes are drafts at Brava, so the API lists 1267 of 1269.
 
+## Alerts
+
+Brava's app shows a cook but never tells you anything. The admin's **Alerts** page can send a
+webhook, an [ntfy](https://ntfy.sh) phone push or an email when:
+
+- a cook starts, finishes or fails, or the oven says it is almost done
+- a set number of minutes is left, or the probe reaches a set temperature
+- preheating finishes, the next step starts, or the oven is paused or needs you
+
+Set `BRAVA_USER` and `BRAVA_PASS` on the server to turn it on. Email also needs `SMTP_HOST` and
+`SMTP_FROM` (plus `SMTP_USER`, `SMTP_PASS` and `SMTP_PORT` if your mail server uses them).
+
+Webhooks are a JSON `POST` with `event`, `message`, `rule`, `at` and `oven`, and work with Home
+Assistant and n8n webhook triggers.
+
+It watches two places in Brava's cloud:
+
+| Source | Alerts | Status |
+|---|---|---|
+| Device link | All | Answered HTTP 503 to every request on 30 December 2026. Built from the app's code and tested against an imitation, not the real one |
+| Cook history, every minute | "Cook finished" only | Working. Entries seem to appear when a cook ends |
+
+It keeps retrying the device link. Both go away with Brava's cloud; after that, alerts need the
+oven to connect to this server's own device link, which is not built yet.
+
 ## Local login (planned)
 
 Once the cloud is gone, the oven and app will have to sign in to this server instead.

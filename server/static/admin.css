@@ -22,6 +22,7 @@ section { background: var(--card); border: 1px solid var(--line); border-radius:
 fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 1rem; } legend { font-weight: 600; padding: 0 .4rem; }
 .bar, .fields { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
 .bar label, .fields label { flex: 1 1 11rem; margin: 0; } .bar { margin-bottom: .75rem; }
+.bar .num { flex: 0 1 6rem; } .bar .wide { flex: 2 1 18rem; } .bar .check { flex: 0 0 auto; padding-bottom: .55rem; }
 .fields .pos { flex: 0 0 5.5rem; } .fields .check { flex: 0 0 auto; padding-bottom: .55rem; }
 .row { padding: .6rem 0; border-top: 1px solid var(--line); } .bar.row a { padding-bottom: .5rem; min-width: 6rem; }
 .actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }

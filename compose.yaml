@@ -25,6 +25,14 @@ services:
       ADMIN_TOTP_SECRET: ${ADMIN_TOTP_SECRET:-}
       TRUST_PROXY: ${TRUST_PROXY:-0}
       ALLOW_HTTP: ${ALLOW_HTTP:-0}
+      # Alerts: the Brava account to watch, and a mail server for alerts by email
+      BRAVA_USER: ${BRAVA_USER:-}
+      BRAVA_PASS: ${BRAVA_PASS:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
     volumes:
       - ./recipes.db:/archive/recipes.db:ro
       - ./data:/data

@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Alerts{% endblock %}
+{% macro fields(r) %}
+<label>When <select name="event">{% for k, v in events.items() %}<option value="{{ k }}"{% if r.event == k %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+<label class="num">Number <input name="value" type="number" value="{{ r.value if r.value is not none and r.value is defined else '' }}"></label>
+<label>Send by <select name="channel">{% for k, v in channels.items() %}<option value="{{ k }}"{% if r.channel == k %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+<label class="wide">Address <input name="target" value="{{ r.target }}" required placeholder="https://… or name@example.com"></label>
+<label>Name (optional) <input name="name" value="{{ r.name }}" maxlength="80"></label>
+<label class="check"><input type="checkbox" name="enabled"{% if r.enabled %} checked{% endif %}> On</label>
+{% endmacro %}
+{% block main %}
+<h1>Alerts</h1>
+<section>
+<h2>Oven</h2>
+{% if not status %}
+<p>Not watching. Set <code>BRAVA_USER</code> and <code>BRAVA_PASS</code> on the server and restart it. If they are set, wait a few seconds and reload.</p>
+{% else %}
+{% for actor, o in status.ovens.items() %}
+<p><strong>{{ o.name or ('Cooking' if o.status == 'cooking' else 'Error' if o.status == 'error' else 'Idle') }}</strong>{% if o.step %} · {{ o.step }}{% endif %}{% if o.remaining is not none %} · about {{ (o.remaining / 60) | round(0, 'ceil') | int }} min left{% endif %}{% if o.probe_f is not none %} · probe {{ o.probe_f }}°F{% endif %}{% if o.waiting %} · <span class="bad">{{ o.waiting }}</span>{% endif %}</p>
+{% endfor %}
+<p class="muted">Live link: {{ status.link }}<br>Cook history: {{ status.history }}</p>
+{% if status.link != 'connected' %}<p class="warn">Without the live link only “Cook finished” alerts work, up to a minute or so late.</p>{% endif %}
+{% endif %}
+</section>
+<h2>New alert</h2>
+<p class="muted">The number is only used for “Minutes left” and “Probe reaches temperature”.{% if not email_ready %} Email needs <code>SMTP_HOST</code> and <code>SMTP_FROM</code> set on the server.{% endif %}</p>
+<form class="bar" method="post"><input type="hidden" name="csrf" value="{{ csrf }}">{{ fields(form or {'enabled': True, 'event': 'done'}) }}<button>Add</button></form>
+{% if rules %}
+<h2>Your alerts</h2>
+{% for r in rules %}
+<form class="bar row" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.id }}">
+{{ fields(r) }}
+<button>Save</button><button class="quiet" name="action" value="test">Send test</button><button class="quiet bad" name="action" value="delete">Delete</button></form>
+{% endfor %}{% endif %}
+{% if history %}
+<h2>Recently sent</h2>
+<div class="scroll"><table><tr><th>Time (UTC)</th><th>Alert</th><th>Message</th><th>Result</th></tr>
+{% for at, rule, text, problem in history %}<tr><td>{{ at[:19] | replace('T', ' ') }}</td><td>{{ rule }}</td><td>{{ text }}</td><td>{% if problem %}<span class="bad">{{ problem }}</span>{% else %}Sent{% endif %}</td></tr>
+{% endfor %}</table></div>{% endif %}
+{% endblock %}
