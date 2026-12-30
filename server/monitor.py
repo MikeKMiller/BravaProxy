@@ -1,10 +1,8 @@
 """
-Watches the oven through Brava's cloud and feeds server.alerts.
-
-Two sources, both signed in with BRAVA_USER and BRAVA_PASS:
-  - the device link: live state, once a second
-  - cook history: checked every minute, only good for "Cook finished", but works
-    when the device link is down
+Watches the oven and feeds server.alerts, from two sources:
+  - our own device link (link.py, set LINK_PORT): live state, once a second
+  - Brava's cook history (set BRAVA_USER and BRAVA_PASS): checked every minute, only good
+    for "Cook finished", and only while Brava's cloud is up
 
 Runs as a thread of the admin. With several server processes only one of them watches.
 """
@@ -12,24 +10,25 @@ Runs as a thread of the admin. With several server processes only one of them wa
 import json
 import logging
 import os
+import re
 import secrets
 import threading
 import time
 import urllib.error
 import urllib.request
-import uuid
-from datetime import datetime, timezone
-
-import websocket
+from datetime import datetime
 
 from .alerts import Alerts, Oven
+from .link import Relay
 from .store import Store
 
 API = "https://api-94063.brava.com"
-LINK = "wss://devicenet.brava.com/devicenet/?EIO=3&transport=websocket"
 HISTORY_SECONDS, REQUEST_SECONDS, LEASE_SECONDS = 60, 60, 30
-RETRY_FIRST, RETRY_MAX = 5, 300
-ACK_SECONDS = 20
+SIGN_IN_RETRY = 300
+OVEN = r"(oven:[\w-]+)$"
+TOPICS = [(re.compile(p + OVEN), kind) for p, kind in (
+    (r"telemetry\.data\..*\.", "telemetry"), (r".*\.cook_almost_complete\.", "almost_done"),
+    (r".*\.(?:cook_started|cook_completed|error_occurred)\.", "lifecycle"))]
 log = logging.getLogger("brava.monitor")
 
 
@@ -78,128 +77,33 @@ class Account:
                 self.forget()  # token expired; sign in again next time
             raise
 
-    def ovens(self) -> list[str]:
-        return [link for link in self.session().get("links") or [] if link.startswith("oven:")]
-
-
-class Link:
-    """One connection to Brava's device link (socket.io 2 over a WebSocket)."""
-
-    def __init__(self, account: Account, on_message, connect=websocket.create_connection):
-        self.account, self.on_message, self.connect = account, on_message, connect
-        self.sequence, self.epoch, self.ws = 0, time.time(), None
-
-    def run(self, stop: threading.Event, on_ready):
-        session, ovens = self.account.session(), self.account.ovens()
-        if not ovens:
-            raise RuntimeError("no oven is linked to this Brava account")
-        self.ws = self.connect(LINK, timeout=ACK_SECONDS)
-        try:
-            opened = self._frame()
-            if not opened.startswith("0"):
-                raise RuntimeError("unexpected greeting from the device link")
-            ping = min(25, max(5, json.loads(opened[1:]).get("pingInterval", 25000) / 1000))
-            self._ask("HI", {"agent": "com.brava.companion-android; 1.0.0", "features": ["ACK"],
-                             "profile": "mobile", "version": "1.0.0", "protocolVersion": "1.0.0"})
-            try:
-                self._ask("BRAVA-TOKEN", {"tokens": [session["token"]]})
-            except RuntimeError:
-                self.account.forget()
-                raise
-            self.topics = {}
-            for oven in ovens:
-                prefix = "production.event.oven"
-                self.topics |= {
-                    f"{prefix}.devicenetd.cook_started.{oven}": (oven, "lifecycle"),
-                    f"{prefix}.devicenetd.cook_completed.{oven}": (oven, "lifecycle"),
-                    f"{prefix}.devicenetd.error_occurred.{oven}": (oven, "lifecycle"),
-                    f"{prefix}.coreui.cook_almost_complete.{oven}": (oven, "almost_done"),
-                    f"telemetry.data.full.oncepersecond.{oven}": (oven, "telemetry")}
-            self._ask("SUB", {"topics": list(self.topics)})
-            on_ready()
-            self.ws.settimeout(1)
-            pinged = asked = 0.0
-            heard = time.monotonic()
-            while not stop.is_set():
-                t = time.monotonic()
-                if t - asked > REQUEST_SECONDS:  # the oven only streams while someone asks
-                    for oven in ovens:
-                        self._emit("PUB", {"topic": f"telemetry.request.{oven}", "mode": "full",
-                                           "rate": "oncepersecond"})
-                    asked = t
-                if t - pinged > ping:
-                    self.ws.send("2")
-                    pinged = t
-                try:
-                    frame = self._frame()
-                except websocket.WebSocketTimeoutException:
-                    if time.monotonic() - heard > ping * 3:
-                        raise RuntimeError("the device link went silent") from None
-                    continue
-                heard = time.monotonic()
-                self._handle(frame)
-        finally:
-            self.ws.close()
-
-    def _frame(self) -> str:
-        frame = self.ws.recv()
-        if frame in ("", None):
-            raise RuntimeError("the device link closed the connection")
-        return frame if isinstance(frame, str) else ""
-
-    def _emit(self, event: str, body: dict) -> str:
-        self.sequence += 1
-        message = {**body, "id": str(uuid.uuid4()), "sequence": self.sequence,
-                   "sentAt": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
-                   "sentAtDeviceEpoch": int((time.time() - self.epoch) * 1000)}
-        self.ws.send("42" + json.dumps([event, message]))
-        return message["id"]
-
-    def _ask(self, event: str, body: dict):
-        """Send and wait for Brava's ACK."""
-        wanted, end = self._emit(event, body), time.monotonic() + ACK_SECONDS
-        while time.monotonic() < end:
-            reply = self._handle(self._frame())
-            if reply and reply[0] == "ACK" and reply[1].get("requestId") == wanted:
-                if reply[1].get("code") not in (None, 200):
-                    raise RuntimeError(f"the device link refused {event} (code {reply[1]['code']})")
-                return
-        raise RuntimeError(f"the device link did not answer {event}")
-
-    def _handle(self, frame: str):
-        if frame == "2":
-            self.ws.send("3")
-        elif frame[:1] == "1" or frame[:2] == "41":
-            raise RuntimeError("the device link closed the connection")
-        if not frame.startswith("42"):
-            return None
-        try:
-            event, body = json.loads(frame[2:])[:2]
-        except ValueError:
-            return None
-        if not isinstance(body, dict):
-            return None
-        topic = getattr(self, "topics", {}).get(event)
-        if topic:
-            try:
-                self.on_message(*topic, body)
-            except Exception:  # one odd message must not end the connection
-                log.exception("could not read a %s message", topic[1])
-        return event, body
-
 
 class Monitor:
-    def __init__(self, store: Store, account: Account, alerts: Alerts | None = None, link=Link):
-        self.store, self.account, self.link = store, account, link
+    def __init__(self, store: Store, account: Account | None, alerts: Alerts | None = None, port: int | None = None):
+        self.store, self.account, self.port = store, account, port
+        self.relay = Relay(store, self.topic, self.subscribed) if port is not None else None
         self.alerts = alerts or Alerts(store)
         self.ovens: dict[str, Oven] = {}
         self.owner, self.stop = secrets.token_hex(8), None
-        self.state = {"link": "connecting", "history": "starting"}
+        self.state = {"link": "off" if port is None else "waiting for the oven",
+                      "history": "starting" if account else "off"}
         self.link_done = self.history_done = 0.0
         self._seen = None
         self._lock = threading.Lock()
 
     # ── what the sources report ───────────────────────────────────────────────
+
+    def topic(self, topic: str, body: dict):
+        for pattern, kind in TOPICS:
+            if match := pattern.match(topic):
+                return self.message(match[1], kind, body)
+
+    def subscribed(self, topic: str):
+        if re.match(r"telemetry\.request\." + OVEN, topic):  # an oven just arrived
+            self.ask(topic)
+
+    def ask(self, topic: str) -> int:
+        return self.relay.publish(topic, {"mode": "full", "rate": "oncepersecond"})
 
     def message(self, actor: str, kind: str, body: dict):
         with self._lock:
@@ -244,21 +148,29 @@ class Monitor:
     # ── loops ─────────────────────────────────────────────────────────────────
 
     def _link_loop(self, stop):
-        wait = RETRY_FIRST
-        while not stop.is_set():
-            def ready():
-                nonlocal wait
-                wait = RETRY_FIRST
-                self.state["link"] = "connected"
+        while True:
             try:
-                self.link(self.account, self.message).run(stop, ready)
-            except Exception as e:
-                text = (f"unavailable (HTTP {e.status_code})"
-                        if isinstance(e, websocket.WebSocketBadStatusException) else str(e) or type(e).__name__)
-                self.state["link"] = text[:200]
-                log.warning("device link: %s", text)
-            stop.wait(wait)
-            wait = min(wait * 2, RETRY_MAX)
+                self.relay.start("0.0.0.0", self.port)
+                break
+            except OSError as e:
+                self.state["link"] = f"could not start on port {self.port}: {e.strerror}"
+                if stop.wait(10):
+                    return
+        asked = 0.0
+        try:
+            while not stop.is_set():
+                # The oven only streams while someone keeps asking
+                with self.relay._lock:
+                    topics = {t for c in self.relay.clients for t in c.topics
+                              if t.startswith("telemetry.request.oven:")}
+                self.state["link"] = "oven connected" if topics else "waiting for the oven"
+                if time.monotonic() - asked > REQUEST_SECONDS:
+                    asked = time.monotonic()
+                    for t in topics:
+                        self.ask(t)
+                stop.wait(5)
+        finally:
+            self.relay.stop()
 
     def _history_loop(self, stop):
         while not stop.is_set():
@@ -269,7 +181,7 @@ class Monitor:
                 self.state["history"] = (str(e) or type(e).__name__)[:200]
                 log.warning("cook history: %s", self.state["history"])
                 if isinstance(e, SignInError):
-                    stop.wait(RETRY_MAX)  # don't hammer Brava with a bad password
+                    stop.wait(SIGN_IN_RETRY)  # don't hammer Brava with a bad password
             stop.wait(HISTORY_SECONDS)
 
     def tick(self) -> bool:
@@ -291,7 +203,7 @@ class Monitor:
                 mine = False
             if mine and not self.stop:
                 self.stop = threading.Event()
-                for loop in (self._link_loop, self._history_loop):
+                for loop in [f for f, on in ((self._link_loop, self.relay), (self._history_loop, self.account)) if on]:
                     threading.Thread(target=loop, args=(self.stop,), daemon=True).start()
             elif not mine and self.stop:
                 self.stop.set()
@@ -308,7 +220,9 @@ def status(store: Store) -> dict | None:
 
 def start(store: Store) -> bool:
     user, password = os.environ.get("BRAVA_USER"), os.environ.get("BRAVA_PASS")
-    if not (user and password):
+    account = Account(user, password) if user and password else None
+    port = int(os.environ.get("LINK_PORT") or 0) or None
+    if not (account or port):
         return False
-    threading.Thread(target=Monitor(store, Account(user, password)).run, daemon=True, name="brava-monitor").start()
+    threading.Thread(target=Monitor(store, account, port=port).run, daemon=True, name="brava-monitor").start()
     return True

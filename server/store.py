@@ -53,6 +53,13 @@ SCHEMA = """
     CREATE TABLE IF NOT EXISTS alert_log (
         id INTEGER PRIMARY KEY, at TEXT NOT NULL, rule TEXT NOT NULL, message TEXT NOT NULL, error TEXT
     );
+    CREATE TABLE IF NOT EXISTS link_devices (
+        token_hash TEXT PRIMARY KEY, label TEXT NOT NULL, address TEXT NOT NULL,
+        approved INTEGER NOT NULL, seen_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS link_log (
+        id INTEGER PRIMARY KEY, at TEXT NOT NULL, device TEXT NOT NULL, direction TEXT NOT NULL, text TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS monitor (
         id INTEGER PRIMARY KEY, owner TEXT NOT NULL, until REAL NOT NULL, state TEXT NOT NULL
     );

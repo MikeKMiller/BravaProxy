@@ -184,74 +184,7 @@ def test_only_one_process_watches(store):
         db.execute("UPDATE monitor SET until = ?", (time.time() - 1,))
     assert monitor.status(store) is None
     assert b.tick() and not a.tick()
-    assert monitor.status(store)["link"] == "connecting"
-
-
-# ── the device link ───────────────────────────────────────────────────────────
-
-class FakeSocket:
-    """Answers like Brava's device link, then plays back some messages."""
-
-    def __init__(self, playback, codes=()):
-        self.inbox, self.playback, self.sent, self.codes = ['0{"pingInterval":25000}', "40"], playback, [], dict(codes)
-
-    def send(self, frame):
-        if not frame.startswith("42"):
-            return self.sent.append(frame)
-        event, body = json.loads(frame[2:])
-        self.sent.append((event, body))
-        if event != "PUB":
-            self.inbox.append("42" + json.dumps(["ACK", {"requestId": body["id"], "code": self.codes.get(event, 200)}]))
-        if event == "SUB":
-            self.inbox += ["2", "42garbage"] + ["42" + json.dumps(m) for m in self.playback]
-
-    def recv(self):
-        if not self.inbox:
-            return ""  # closed
-        return self.inbox.pop(0)
-
-    settimeout = close = lambda self, *a: None
-
-
-class FakeAccount:
-    forgotten = False
-
-    def session(self):
-        return {"token": "T0KEN", "actorId": "user:1"}
-
-    def ovens(self):
-        return [OVEN]
-
-    def forget(self):
-        self.forgotten = True
-
-
-def connect(socket, account=None):
-    import threading
-    got, ready = [], []
-    with pytest.raises(RuntimeError) as e:
-        monitor.Link(account or FakeAccount(), lambda *a: got.append(a), connect=lambda *a, **k: socket).run(
-            threading.Event(), lambda: ready.append(1))
-    return got, ready, str(e.value)
-
-
-def test_link_signs_in_subscribes_and_reads():
-    topic = f"production.event.oven.devicenetd.cook_completed.{OVEN}"
-    socket = FakeSocket([[topic, {"eventData": {"event": "Cook Completed"}}], ["other.topic", {}]])
-    got, ready, error = connect(socket)
-    assert got == [(OVEN, "lifecycle", {"eventData": {"event": "Cook Completed"}})] and ready
-    assert "closed" in error
-    calls = [s for s in socket.sent if isinstance(s, tuple)]
-    assert [c[0] for c in calls] == ["HI", "BRAVA-TOKEN", "SUB", "PUB"]
-    assert calls[1][1]["tokens"] == ["T0KEN"] and len(calls[2][1]["topics"]) == 5
-    assert calls[3][1]["topic"] == f"telemetry.request.{OVEN}"
-    assert "3" in socket.sent
-
-
-def test_link_drops_a_refused_token():
-    account = FakeAccount()
-    _, ready, error = connect(FakeSocket([], {"BRAVA-TOKEN": 401}), account)
-    assert account.forgotten and not ready and "401" in error
+    assert monitor.status(store)["link"] == "off"
 
 
 # ── admin page ────────────────────────────────────────────────────────────────

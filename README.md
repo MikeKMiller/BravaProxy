@@ -41,7 +41,7 @@ Hosts the oven calls, from the Technitium log in `brava_query_logs.csv`:
 | `auth.brava.com` | Login / tokens |
 | `api-94063.brava.com` | Main API, likely recipes |
 | `prefs.brava.com` | Preferences and settings |
-| `devicenet.brava.com` | Device link, likely live cook status |
+| `devicenet.brava.com` | Device link: live cook status and remote control. Brava's is down; [ours](docs/server.md#live-link) replaces it |
 | `images.bravacontent.com` | Recipe images |
 | `brava-files-oven-incoming-prod.s3-accelerate.amazonaws.com` | Log uploads (not redirected) |
 | `logs.brava.com` | Already gone from DNS |
@@ -115,5 +115,5 @@ Unraid and for a public server: [docs/server.md](docs/server.md).
 |-------|--------|------|
 | 1: Capture | **In progress** | Find out whether the oven accepts our certificate; record its traffic |
 | 2: Archive | Done | Catalogue, photos, presets and v2 recipes |
-| 3: Local server | **In progress** | Recipe API and management page work; alerts work for finished cooks; login, home and the device link are not built, and no oven has been tested. Plan for login: [docs/server.md](docs/server.md#local-login-planned) |
+| 3: Local server | **In progress** | Recipe API and management page work; alerts and a live link are built; login and home are not, and no oven has been tested. Plan for login: [docs/server.md](docs/server.md#local-login-planned) |
 | 4: New recipes | Pending | Generate cook programs with AI |

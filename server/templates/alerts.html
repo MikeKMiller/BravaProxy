@@ -13,15 +13,25 @@
 <section>
 <h2>Oven</h2>
 {% if not status %}
-<p>Not watching. Set <code>BRAVA_USER</code> and <code>BRAVA_PASS</code> on the server and restart it. If they are set, wait a few seconds and reload.</p>
+<p>Not watching. Set <code>LINK_PORT</code> (live link) or <code>BRAVA_USER</code> and <code>BRAVA_PASS</code> (cook history) on the server and restart it. If they are set, wait a few seconds and reload.</p>
 {% else %}
 {% for actor, o in status.ovens.items() %}
 <p><strong>{{ o.name or ('Cooking' if o.status == 'cooking' else 'Error' if o.status == 'error' else 'Idle') }}</strong>{% if o.step %} · {{ o.step }}{% endif %}{% if o.remaining is not none %} · about {{ (o.remaining / 60) | round(0, 'ceil') | int }} min left{% endif %}{% if o.probe_f is not none %} · probe {{ o.probe_f }}°F{% endif %}{% if o.waiting %} · <span class="bad">{{ o.waiting }}</span>{% endif %}</p>
 {% endfor %}
 <p class="muted">Live link: {{ status.link }}<br>Cook history: {{ status.history }}</p>
-{% if status.link != 'connected' %}<p class="warn">Without the live link only “Cook finished” alerts work, up to a minute or so late.</p>{% endif %}
+{% if status.link != 'oven connected' %}<p class="warn">Until the oven is on the live link, only “Cook finished” alerts work, up to a minute or so late.</p>{% endif %}
 {% endif %}
 </section>
+{% if devices %}
+<section>
+<h2>Devices on the live link</h2>
+<p class="muted">Approved devices can see the oven and control it, including starting a cook. Only approve ones you recognize.</p>
+{% for key, label, address, approved, seen in devices %}
+<form class="bar row" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="device" value="{{ key }}">
+<span>{{ label }} from {{ address }}, last seen {{ seen[:16] | replace('T', ' ') }} UTC{% if not approved %} <span class="badge bad">Waiting</span>{% endif %}</span>
+{% if not approved %}<button name="action" value="approve">Approve</button>{% endif %}<button class="quiet bad" name="action" value="forget">Remove</button></form>
+{% endfor %}
+</section>{% endif %}
 <h2>New alert</h2>
 <p class="muted">The number is only used for “Minutes left” and “Probe reaches temperature”.{% if not email_ready %} Email needs <code>SMTP_HOST</code> and <code>SMTP_FROM</code> set on the server.{% endif %}</p>
 <form class="bar" method="post"><input type="hidden" name="csrf" value="{{ csrf }}">{{ fields(form or {'enabled': True, 'event': 'done'}) }}<button>Add</button></form>

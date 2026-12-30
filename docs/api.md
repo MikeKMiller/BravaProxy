@@ -90,8 +90,8 @@ A socket.io link carrying live oven state and remote control. Events: `HI` (hell
 `BRAVA-TOKEN` (auth), `SUB`, `UNSUB`, `PUB`, `ACK`, `TRACK`, `ERR`. Messages carry `id`, `sentAt`,
 `sequence` and `sentAtDeviceEpoch`. The version string is `1.0.0`.
 
-socket.io 2 (`EIO=3`), path `/devicenet`. From the app's code, not seen live: on 30 December 2026
-the host answered HTTP 503 to everything.
+socket.io 2 (`EIO=3`), path `/devicenet`. From the app's code, not seen live: Brava's host
+has been down for months (HTTP 503). `server/link.py` is our replacement.
 
 1. `HI`, then `BRAVA-TOKEN` with `{"tokens": [token]}`, then `SUB` with `{"topics": [...]}`. Each is
    answered by `ACK` with `requestId` and `code` 200. Messages arrive as events named after the topic.

@@ -7,9 +7,11 @@ Brava-related requests are highlighted in the console.
 WebSocket frames are captured separately — live cook status almost certainly
 arrives over a WebSocket connection.
 
-Two things keep DNS-redirect capture working:
+Three things keep DNS-redirect capture working:
   * Brava hosts are resolved over DNS-over-HTTPS, not the local DNS server,
     which points them back at this machine.
+  * With LINK_SERVER=host:port, devicenet.brava.com goes to our own device link
+    (server/link.py) instead of Brava's, which has shut down.
   * If a client keeps rejecting our certificate, its connections to that host
     are tunnelled untouched so the oven keeps working. Both outcomes are stored
     in tls_events; see `python proxy/viewer.py tls`.
@@ -18,6 +20,7 @@ Two things keep DNS-redirect capture working:
 import asyncio
 import ipaddress
 import json
+import os
 import sqlite3
 import time
 import urllib.request
@@ -41,6 +44,9 @@ DNS_TTL = 60  # Brava's records use a 60s TTL and do rotate
 
 # Rejected handshakes (with no success) before we stop intercepting a client+host
 TLS_FAILURE_LIMIT = 3
+
+LINK_HOST = "devicenet.brava.com"
+LINK_SERVER = os.environ.get("LINK_SERVER", "")
 
 
 def resolve_public(host: str) -> str:
@@ -193,6 +199,15 @@ class BravaCapture:
                      f" ({n}x): {data.conn.error}")
         if n == TLS_FAILURE_LIMIT:
             ctx.log.warn(f"[TLS] passing {key[1]} through unread for {key[0]} until restart")
+
+    # ── Our own device link ───────────────────────────────────────────────────
+
+    def request(self, flow: http.HTTPFlow):
+        if LINK_SERVER and flow.request.pretty_host == LINK_HOST:
+            host, _, port = LINK_SERVER.rpartition(":")
+            original = flow.request.host_header
+            flow.request.scheme, flow.request.host, flow.request.port = "http", host, int(port)
+            flow.request.host_header = original
 
     # ── HTTP ──────────────────────────────────────────────────────────────────
 
