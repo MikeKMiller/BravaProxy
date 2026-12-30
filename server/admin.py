@@ -8,6 +8,9 @@ Settings (environment):
     ADMIN_PASSWORD     required, at least 14 characters
     ADMIN_TOTP_SECRET  optional base32 secret for 6-digit authenticator codes
     TRUST_PROXY=1      behind exactly one HTTPS reverse proxy
+    LINK_PORT          run our own device link on this port (see link.py)
+    BRAVA_USER, BRAVA_PASS  watch Brava's cook history for alerts (see monitor.py)
+    SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM  for alerts by email
     ALLOW_HTTP=1       permit login without HTTPS (trusted home network only)
 """
 
@@ -25,7 +28,7 @@ from urllib.parse import urlsplit
 from flask import (Flask, abort, g, redirect, render_template, request, url_for)
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import editing
+from . import alerts, editing, link, monitor
 from .api import image_response
 from .store import Store, image_id, now
 
@@ -35,7 +38,11 @@ PAGE = 50
 MESSAGES = {"saved": "Saved.", "unchanged": "Nothing changed.", "deleted": "Recipe deleted. You can restore it.",
             "restored": "Recipe restored.", "reverted": "Back to Brava's original.",
             "created": "Draft created. Tick Published when it is ready.",
-            "category": "Category saved.", "category-deleted": "Category deleted."}
+            "category": "Category saved.", "category-deleted": "Category deleted.",
+            "alert": "Alert saved.", "alert-deleted": "Alert deleted.",
+            "device-approved": "Device approved. It joins the next time it tries.",
+            "device-removed": "Device removed.",
+            "alert-sent": "Test sent. Check that it arrived."}
 
 
 def totp(secret: bytes, counter: int) -> str:
@@ -315,11 +322,46 @@ def create_app(store: Store | None = None) -> Flask:
         page = render_template("categories.html", rows=rows, counts=counts, error=error)
         return page, 400 if error else 200
 
+    # ── alerts ────────────────────────────────────────────────────────────────
+
+    @app.route("/alerts", methods=["GET", "POST"])
+    def alert_list():
+        rules, error, form = alerts.Rules(store), None, None
+        if request.method == "POST":
+            rid, action = request.form.get("id", type=int), request.form.get("action")
+            try:
+                if action in ("approve", "forget"):
+                    getattr(link.Devices(store), action)(request.form.get("device", ""))
+                    return redirect(url_for("alert_list", msg="device-approved" if action == "approve"
+                                            else "device-removed"))
+                if action == "delete":
+                    rules.delete(rid)
+                    return redirect(url_for("alert_list", msg="alert-deleted"))
+                if action == "test":
+                    rule = next((r for r in rules.all() if r["id"] == rid), None) or abort(404)
+                    problem = alerts.Alerts(store, background=False).deliver_now(
+                        rule, "test", f"Test of “{rule['name']}”.", {})
+                    if problem:
+                        raise ValueError(f"The test failed. {problem}")
+                    return redirect(url_for("alert_list", msg="alert-sent"))
+                rules.save(rid, request.form)
+                return redirect(url_for("alert_list", msg="alert"))
+            except ValueError as e:
+                error, form = str(e), request.form if rid is None else None
+        page = render_template(
+            "alerts.html", rules=rules.all(), history=rules.history(), status=monitor.status(store),
+            events=alerts.EVENTS, channels=alerts.CHANNELS, email_ready=alerts.email_ready(),
+            devices=link.Devices(store).all(),
+            form=form, error=error)
+        return page, 400 if error else 200
+
     return app
 
 
 def __getattr__(name):  # so importing this module doesn't need a database
     if name == "app":
-        globals()["app"] = create_app()
+        store = Store(writable=True)
+        globals()["app"] = create_app(store)
+        monitor.start(store)
         return globals()["app"]
     raise AttributeError(name)

@@ -9,7 +9,7 @@
 <body>
 {% if csrf %}
 <header>
-  <nav><a href="{{ url_for('recipes') }}">Recipes</a> <a href="{{ url_for('category_list') }}">Categories</a></nav>
+  <nav><a href="{{ url_for('recipes') }}">Recipes</a> <a href="{{ url_for('category_list') }}">Categories</a> <a href="{{ url_for('alert_list') }}">Alerts</a></nav>
   <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="quiet">Log out</button></form>
 </header>
 {% endif %}

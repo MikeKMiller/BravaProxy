@@ -46,6 +46,23 @@ SCHEMA = """
         favorite INTEGER NOT NULL, updated_at TEXT NOT NULL,
         PRIMARY KEY (actor_id, type, id)
     );
+    CREATE TABLE IF NOT EXISTS alert_rules (
+        id INTEGER PRIMARY KEY, name TEXT NOT NULL, event TEXT NOT NULL, value INTEGER,
+        channel TEXT NOT NULL, target TEXT NOT NULL, enabled INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS alert_log (
+        id INTEGER PRIMARY KEY, at TEXT NOT NULL, rule TEXT NOT NULL, message TEXT NOT NULL, error TEXT
+    );
+    CREATE TABLE IF NOT EXISTS link_devices (
+        token_hash TEXT PRIMARY KEY, label TEXT NOT NULL, address TEXT NOT NULL,
+        approved INTEGER NOT NULL, seen_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS link_log (
+        id INTEGER PRIMARY KEY, at TEXT NOT NULL, device TEXT NOT NULL, direction TEXT NOT NULL, text TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS monitor (
+        id INTEGER PRIMARY KEY, owner TEXT NOT NULL, until REAL NOT NULL, state TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS login_failures (client TEXT NOT NULL, at REAL NOT NULL);
 """
 
@@ -227,6 +244,13 @@ class Store:
             self.recipes_db, "account",
             "SELECT json FROM account WHERE actor_id = ? AND kind = 'own_recipe' ORDER BY id",
             (actor,))]
+
+    def preset_name(self, preset_id: str) -> str | None:
+        for (j,) in self._rows(self.recipes_db, "extras",
+                               "SELECT json FROM extras WHERE kind = 'preset' AND id = ?", (preset_id,)):
+            presets = json.loads(j).get("presets") or [{}]
+            return presets[0].get("subtitle") or None
+        return None
 
     # ── writing ───────────────────────────────────────────────────────────────
 

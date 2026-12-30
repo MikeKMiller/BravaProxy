@@ -26,11 +26,55 @@ The account comes from the `Brava-ActorId` header, or is the archived one if the
 These have **no login yet**: anyone on your network can read and change them. `server.api`, the
 public one, never serves them.
 
-Not built: Brava login, the home screen, cook logs, v2 recipes and the live device link
-(`devicenet`). **Neither the oven nor the app has been tested against this server**, and they will
+Not built: Brava login, the home screen, cook logs and v2 recipes. **Neither the oven nor the app has been tested against this server**, and they will
 probably need some of these.
 
 Drafts are not served. Two archived recipes are drafts at Brava, so the API lists 1267 of 1269.
+
+## Alerts
+
+Brava's app shows a cook but never tells you anything. The admin's **Alerts** page can send a
+webhook, an [ntfy](https://ntfy.sh) phone push or an email when:
+
+- a cook starts, finishes or fails, or the oven says it is almost done
+- a set number of minutes is left, or the probe reaches a set temperature
+- preheating finishes, the next step starts, or the oven is paused or needs you
+
+It gets its information from two places. Set up either or both:
+
+| Source | Alerts | Setting |
+|---|---|---|
+| Our own live link (below) | All | `LINK_PORT` |
+| Brava's cook history, every minute | "Cook finished" only, and only while Brava's cloud is up. Entries seem to appear when a cook ends | `BRAVA_USER`, `BRAVA_PASS` |
+
+Email also needs `SMTP_HOST` and `SMTP_FROM` (plus `SMTP_USER`, `SMTP_PASS` and `SMTP_PORT` if your
+mail server uses them). Webhooks are a JSON `POST` with `event`, `message`, `rule`, `at` and `oven`,
+and work with Home Assistant and n8n webhook triggers.
+
+## Live link
+
+Brava's device link (`devicenet.brava.com`) has been down for months. `server/link.py` replaces it:
+it passes messages between the oven, the app and the alerts. **It has only been tested with an
+imitation oven.** The app's side comes from the app's code; the oven's side is assumed to match.
+
+1. Set `LINK_PORT=8010` on the server and restart it. Allow the port through its firewall.
+2. On the machine that runs `start-appliance.ps1`, stop it, then in the same Administrator window:
+
+       $env:LINK_SERVER = "<server address>:8010"
+       .\start-appliance.ps1
+
+   This handles `https://devicenet.brava.com` and passes it on. The oven has to accept our
+   certificate, so do the check in the README (step 3) first.
+3. Power-cycle the oven and open **Alerts** in the admin. The oven should appear as waiting.
+   Approve it. Behind the proxy, every device shows the proxy's address.
+
+An approved device can control the oven, including starting a cook, so approve only what you
+recognize. Approval belongs to the device's login token; if that changes, it has to be approved
+again. The link itself is not encrypted, so keep the port on your home network.
+
+Everything the oven says is kept in `link_log` in `edits.db` (the last 1,000 entries, without
+tokens, and only the first of each stream of telemetry). That is the place to look if the oven
+connects but alerts don't arrive.
 
 ## Local login (planned)
 

@@ -14,7 +14,7 @@ from . import admin, api
 
 def __getattr__(name):
     if name == "app":
-        admin_app = admin.create_app()  # first, as it creates edits.db
+        admin_app = admin.app  # first, as it creates edits.db
         globals()["app"] = DispatcherMiddleware(api.create_app(personal=True), {"/admin": admin_app})
         return globals()["app"]
     raise AttributeError(name)

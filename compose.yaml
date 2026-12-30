@@ -19,12 +19,22 @@ services:
     build: .
     command: gunicorn --bind 0.0.0.0:8000 --threads 8 server.admin:app
     # Local to the host unless ADMIN_BIND is set. Never open this to the internet.
-    ports: ["${ADMIN_BIND:-127.0.0.1}:8001:8000"]
+    # 8010 is the live link, if LINK_PORT is set
+    ports: ["${ADMIN_BIND:-127.0.0.1}:8001:8000", "${ADMIN_BIND:-127.0.0.1}:8010:8010"]
     environment:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
       ADMIN_TOTP_SECRET: ${ADMIN_TOTP_SECRET:-}
       TRUST_PROXY: ${TRUST_PROXY:-0}
       ALLOW_HTTP: ${ALLOW_HTTP:-0}
+      LINK_PORT: ${LINK_PORT:-}
+      # Alerts: the Brava account to watch, and a mail server for alerts by email
+      BRAVA_USER: ${BRAVA_USER:-}
+      BRAVA_PASS: ${BRAVA_PASS:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
     volumes:
       - ./recipes.db:/archive/recipes.db:ro
       - ./data:/data

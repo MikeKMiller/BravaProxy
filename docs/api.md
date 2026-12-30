@@ -89,3 +89,31 @@ Other recipes use a text script in `setups[].procedure` that drives the six heat
 A socket.io link carrying live oven state and remote control. Events: `HI` (hello),
 `BRAVA-TOKEN` (auth), `SUB`, `UNSUB`, `PUB`, `ACK`, `TRACK`, `ERR`. Messages carry `id`, `sentAt`,
 `sequence` and `sentAtDeviceEpoch`. The version string is `1.0.0`.
+
+socket.io 2 (`EIO=3`), path `/devicenet`. From the app's code, not seen live: Brava's host
+has been down for months (HTTP 503). `server/link.py` is our replacement.
+
+1. `HI`, then `BRAVA-TOKEN` with `{"tokens": [token]}`, then `SUB` with `{"topics": [...]}`. Each is
+   answered by `ACK` with `requestId` and `code` 200. Messages arrive as events named after the topic.
+2. `PUB` to `telemetry.request.<oven>` with `{"mode": "full", "rate": "oncepersecond"}` starts telemetry.
+
+`<oven>` is `oven:` plus the serial number, from the login's `links`.
+
+| Topic | Content |
+|---|---|
+| `production.event.oven.devicenetd.cook_started.<oven>`, `cook_completed`, `error_occurred` | `eventData.event`: `Cook Started`, `Cook Completed`, `Error Occurred` |
+| `production.event.oven.coreui.cook_almost_complete.<oven>` | |
+| `telemetry.data.full.oncepersecond.<oven>` | `sample.bc.state` (`paused`), `sample.mon.systemMode`, `sample.probe.probeTemp` (Celsius), `timers.cook` (`value`, `max`, `stepIndex`, `timelineData`, `isPreheating`) |
+| `camera.data.<oven>` | Photos in chunks |
+| `remotecontrol.<oven>` | Sent by the app: `action` is `start`, `stop`, `pause`, `step`, `reset`, `enqueue` or `acknowledgeStatus` |
+
+## Oven software
+
+Embedded Linux with a Qt interface as far as the evidence goes, not Android: its preferences hold
+`qrc:///qml/` paths, and its About page lists daemons (`ovend`, `devicenetd`, `visiond`, `bcamd`)
+over a `BravaOS_1.1` root filesystem. So a certificate can't be installed the way it can on a phone.
+
+`GET https://prefs.brava.com/settings` returns `cohortIndex`,
+`https://update.bravacontent.com/ota/oven/prod.json`: the package versions for each group of ovens
+(**verified**, they match a real oven's About page). `cookdata` is a recipe data package stored on
+the oven, so it may keep some built-in cooks without the cloud.
