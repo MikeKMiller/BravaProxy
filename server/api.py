@@ -1,0 +1,114 @@
+"""
+Public, read-only replacement for Brava's recipe API. Has no login and no writes.
+
+    gunicorn --threads 8 server.api:app
+"""
+
+import os
+from urllib.parse import urlencode
+
+from flask import Flask, Response, abort, jsonify, request
+
+from .store import Store, image_id, sniff_image
+
+MAX_LIMIT = 100
+# What the real API leaves out at lower detail levels
+LEVEL_0 = {"created", "display_name", "id", "instruction_sets", "legacy_content_recipes",
+           "legacy_recipes", "name", "photo", "pub_status", "recipe_type", "search_synonyms",
+           "short_name", "time_slider_percentage_allowance", "title"}
+FULL_ONLY = {"setups", "raw_ingredients", "cookware", "cookables", "cookable_sets"}
+
+
+def image_response(store: Store, iid: str) -> Response:
+    data = store.image(iid)
+    if data is None:
+        abort(404)
+    r = Response(data, content_type=sniff_image(data) or "application/octet-stream")
+    r.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    r.headers["X-Content-Type-Options"] = "nosniff"
+    return r
+
+
+def number(name: str, default: int) -> int:
+    try:
+        return max(0, int(request.args.get(name, default)))
+    except ValueError:
+        abort(400)
+
+
+def create_app(store: Store | None = None) -> Flask:
+    app = Flask(__name__, static_folder=None)
+    app.json.sort_keys = False
+    store = store or Store()
+
+    def base_url() -> str:
+        return (os.environ.get("PUBLIC_URL") or request.host_url).rstrip("/")
+
+    def render(recipe: dict) -> dict:
+        level = number("detail_level", 0)
+        out = dict(recipe)
+        if store.has_photo(out.get("photo")):
+            out["photo"] = f"{base_url()}/images/{image_id(out['photo'])}"
+        if level == 0:
+            return {k: v for k, v in out.items() if k in LEVEL_0}
+        if level == 1:
+            return {k: v for k, v in out.items() if k not in FULL_ONLY}
+        return out
+
+    @app.get("/publisher/recipev3/")
+    def recipes():
+        found = store.snapshot().published()
+        if "recipe_ids" in request.args:
+            ids = set(request.args["recipe_ids"].split(",")[:MAX_LIMIT])
+            return jsonify([render(r) for r in found if str(r["id"]) in ids])
+        if kind := request.args.get("recipe_type"):
+            found = [r for r in found if r.get("recipe_type") == kind]
+        limit = min(number("limit", 25) or 25, MAX_LIMIT)
+        offset = number("offset", 0)
+
+        def link(o):
+            args = {**request.args.to_dict(), "limit": limit, "offset": o}
+            if o <= 0:
+                args.pop("offset")
+            return f"{base_url()}{request.path}?{urlencode(sorted(args.items()))}"
+
+        return jsonify({
+            "count": len(found),
+            "next": link(offset + limit) if offset + limit < len(found) else None,
+            "previous": link(offset - limit) if offset > 0 else None,
+            "results": [render(r) for r in found[offset:offset + limit]],
+        })
+
+    @app.get("/publisher/recipev3/<int:rid>/")
+    def recipe(rid):
+        snap = store.snapshot()
+        r = snap.recipes.get(rid)
+        if not r or rid in snap.deleted or r.get("pub_status") != "P":
+            abort(404)
+        return jsonify(render(r))
+
+    @app.get("/cooking/preset/")
+    def presets():
+        ids = request.args.get("preset_ids")
+        return jsonify(store.presets(ids.split(",")[:MAX_LIMIT] if ids else None))
+
+    @app.get("/images/<iid>")
+    def image(iid):
+        return image_response(store, iid)
+
+    @app.get("/healthz")
+    def health():
+        return jsonify({"recipes": len(store.snapshot().published())})
+
+    @app.errorhandler(404)
+    def not_found(_):
+        return jsonify({"detail": "Not found."}), 404
+
+    return app
+
+
+def __getattr__(name):  # so importing this module doesn't need a database
+    if name == "app":
+        globals()["app"] = create_app()
+        return globals()["app"]
+    raise AttributeError(name)

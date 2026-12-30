@@ -167,6 +167,11 @@ def preset_key(item: dict) -> str:
     return "preset_" + "_".join(str(p["id"]) for p in item.get("presets") or [])
 
 
+def preset_parts(preset_id: str) -> tuple[str, ...]:
+    """The API may return a combination's ids in another order than the recipe has."""
+    return tuple(sorted(preset_id.removeprefix("preset_").split("_")))
+
+
 def archive_presets(db, session):
     """Save the presets that archived recipes use."""
     have = {i for (i,) in db.execute("SELECT id FROM extras WHERE kind = 'preset'")}
@@ -180,7 +185,10 @@ def archive_presets(db, session):
             "preset_ids": ",".join(batch), "format": "json", "detail_level": 3}).json()
         if not isinstance(items, list):
             raise RuntimeError("unexpected response from the preset endpoint")
-        save_extras(db, "preset", [(preset_key(i), i) for i in items])
+        by_parts = {preset_parts(preset_key(i)): i for i in items}
+        # Save under the id the recipe uses, so lookups from recipes find it.
+        save_extras(db, "preset", [(b, by_parts[preset_parts(b)]) for b in batch
+                                   if preset_parts(b) in by_parts])
         print(f"  {min(n + PRESET_BATCH, len(todo))}/{len(todo)} presets requested", flush=True)
         time.sleep(DELAY)
 

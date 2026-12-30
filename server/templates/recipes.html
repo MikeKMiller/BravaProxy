@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Recipes{% endblock %}
+{% macro option(value, label, current) %}<option value="{{ value }}"{% if value == current %} selected{% endif %}>{{ label }}</option>{% endmacro %}
+{% block main %}
+<h1>Recipes</h1>
+<form class="bar" method="get">
+  <label>Search <input type="search" name="q" value="{{ filters.q }}" placeholder="Title, ingredient or ID"></label>
+  <label>Category <select name="category"><option value="">All</option>{% for c in categories %}{{ option(c.name, c.name, filters.category) }}{% endfor %}</select></label>
+  <label>Type <select name="type"><option value="">All</option>{% for t in types %}{{ option(t, t.replace('_', ' '), filters.type) }}{% endfor %}</select></label>
+  <label>Show <select name="status"><option value="">All</option>{% for s in ['published', 'draft', 'edited', 'deleted'] %}{{ option(s, s, filters.status) }}{% endfor %}</select></label>
+  <button>Filter</button>
+</form>
+<p class="muted">{{ total }} recipe{{ '' if total == 1 else 's' }}</p>
+{% if recipes %}
+<div class="scroll"><table>
+<thead><tr><th>Title</th><th>Type</th><th>Categories</th><th>Status</th></tr></thead>
+<tbody>
+{% for r in recipes %}
+<tr>
+  <td><a href="{{ url_for('edit', rid=r.id) }}">{{ r.title or 'Untitled' }}</a><br><span class="muted">{{ r.subtitle or '' }}</span></td>
+  <td>{{ (r.recipe_type or '').replace('_', ' ') }}</td>
+  <td class="tags">{{ r.tags | map(attribute='name') | join(', ') }}</td>
+  <td>{{ 'Published' if r.pub_status == 'P' else 'Draft' }}{% if r.id in snap.edited %} <span class="badge">edited</span>{% endif %}</td>
+</tr>
+{% endfor %}
+</tbody></table></div>
+<nav class="pages">
+  {% if page > 1 %}<a href="{{ url_for('recipes', page=page - 1, **filters) }}">Previous</a>{% endif %}
+  <span>Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a href="{{ url_for('recipes', page=page + 1, **filters) }}">Next</a>{% endif %}
+</nav>
+{% else %}<p>No recipes match. <a href="{{ url_for('recipes') }}">Clear filters</a></p>{% endif %}
+<h2>New recipe</h2>
+<form class="bar" method="post" action="{{ url_for('new') }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Title <input name="title" required maxlength="200"></label><button>Create draft</button>
+</form>
+{% endblock %}

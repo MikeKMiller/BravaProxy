@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Log in{% endblock %}
+{% block main %}
+<form method="post" class="login">
+  <h1>Brava recipes</h1>
+  {% if not blocked %}
+  <label>Password <input type="password" name="password" autocomplete="current-password" required autofocus></label>
+  {% if code %}<label>Authenticator code <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label>{% endif %}
+  <button>Log in</button>
+  {% endif %}
+</form>
+{% endblock %}
