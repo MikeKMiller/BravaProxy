@@ -99,7 +99,8 @@ python tools/archive.py --images --login
 This writes `recipes.db`. Run it before adding the DNS override. `recipes.db` is gitignored:
 the recipes and photos are Brava's and their users' content, so don't publish it.
 
-`--login` also saves presets and older v2 recipes. It uses `BRAVA_USER` and `BRAVA_PASS` from the
+`--login` also saves presets, older v2 recipes and your account: favorites, private recipes, cook
+history, preferences and profile, stored under your Brava account ID. It uses `BRAVA_USER` and `BRAVA_PASS` from the
 environment or `.env`, or asks for them. The final summary lists anything missing. A full run on
 2026-12-30 saved 1269 recipes, 1105 photos, 134 presets and 973 v2 recipes (2.4 GB). Leave `--login` off to save only the public catalogue. API details: [docs/api.md](docs/api.md).
 
@@ -114,5 +115,5 @@ Unraid and for a public server: [docs/server.md](docs/server.md).
 |-------|--------|------|
 | 1: Capture | **In progress** | Find out whether the oven accepts our certificate; record its traffic |
 | 2: Archive | Done | Catalogue, photos, presets and v2 recipes |
-| 3: Local server | **In progress** | Recipe API and management page work; login, home and the device link are not built, and no oven has been tested |
+| 3: Local server | **In progress** | Recipe API and management page work; login, home and the device link are not built, and no oven has been tested. Plan for login: [docs/server.md](docs/server.md#local-login-planned) |
 | 4: New recipes | Pending | Generate cook programs with AI |

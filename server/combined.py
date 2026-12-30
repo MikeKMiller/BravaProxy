@@ -1,5 +1,6 @@
 """
-API and admin in one app, for a home network. The admin is at /admin.
+API and admin in one app, for a home network. The admin is at /admin. Also serves
+favorites and private recipes without a login (see personal.py), so keep it at home.
 
     gunicorn --threads 8 server.combined:app
 
@@ -14,6 +15,6 @@ from . import admin, api
 def __getattr__(name):
     if name == "app":
         admin_app = admin.create_app()  # first, as it creates edits.db
-        globals()["app"] = DispatcherMiddleware(api.create_app(), {"/admin": admin_app})
+        globals()["app"] = DispatcherMiddleware(api.create_app(personal=True), {"/admin": admin_app})
         return globals()["app"]
     raise AttributeError(name)

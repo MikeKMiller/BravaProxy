@@ -8,7 +8,8 @@ Safe to re-run: recipes are updated in place and saved images are skipped.
 Usage:
     python tools/archive.py                 # all recipes, no images
     python tools/archive.py --images        # also download recipe photos
-    python tools/archive.py --login         # also save presets and v2 recipes
+    python tools/archive.py --login         # also save presets, v2 recipes and your account:
+                                            # favorites, own recipes, cook history, preferences
     python tools/archive.py --limit 50      # quick trial
     python tools/archive.py --stats         # summarize recipes.db
 
@@ -29,6 +30,7 @@ import sys
 import time
 from collections import Counter
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -38,6 +40,7 @@ import technitium  # noqa: F401  (importing it loads .env)
 
 DB_PATH = Path(__file__).parent.parent / "recipes.db"
 API = "https://api-94063.brava.com"
+PREFS = "https://prefs.brava.com"
 CATALOGUE = f"{API}/publisher/recipev3/"
 PRESET_BATCH = 20
 IMAGE_KEYS = {"photo", "image", "setup_photo"}
@@ -75,6 +78,18 @@ def open_db() -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS extras (
             kind TEXT, id TEXT, json TEXT NOT NULL, fetched_at TEXT NOT NULL,
             PRIMARY KEY (kind, id)
+        );
+        -- Personal data, by Brava account ID
+        CREATE TABLE IF NOT EXISTS favorites (
+            actor_id TEXT, type TEXT, id TEXT, position INTEGER NOT NULL,
+            json TEXT NOT NULL, fetched_at TEXT NOT NULL,
+            PRIMARY KEY (actor_id, type, id)
+        );
+        -- kind: 'own_recipe', 'cooklog', 'downloaded', 'preferences', 'identity' (the
+        -- login response without its token), 'profile' or 'shop_account'
+        CREATE TABLE IF NOT EXISTS account (
+            actor_id TEXT, kind TEXT, id TEXT, json TEXT NOT NULL, fetched_at TEXT NOT NULL,
+            PRIMARY KEY (actor_id, kind, id)
         );
     """)
     return db
@@ -116,7 +131,8 @@ def image_urls(db) -> set[str]:
               and urlsplit(node).scheme == "https" and urlsplit(node).hostname in IMAGE_HOSTS):
             found.add(node)
 
-    for (j,) in db.execute("SELECT json FROM recipes UNION ALL SELECT json FROM extras"):
+    for (j,) in db.execute("SELECT json FROM recipes UNION ALL SELECT json FROM extras "
+                            "UNION ALL SELECT json FROM account"):
         walk(json.loads(j))
     return found
 
@@ -158,6 +174,8 @@ def login() -> requests.Session:
     session.headers["Authorization"] = f"BRAVA-TOKEN {body['token']}"
     if body.get("actorId"):
         session.headers["Brava-ActorId"] = str(body["actorId"])
+    # Everything a local login will need to return, except the token itself
+    session.brava_identity = {k: v for k, v in body.items() if k != "token"}
     print("Logged in.")
     return session
 
@@ -169,10 +187,51 @@ def save_extras(db, kind: str, items: list[tuple[str, dict]]):
     db.commit()
 
 
-def archive_list(db, session, kind: str, path: str):
+def save_account(db, session, kind: str, items: list[tuple[str, dict]]):
+    now = datetime.now(timezone.utc).isoformat()
+    actor = actor_id(session)
+    db.executemany("INSERT OR REPLACE INTO account VALUES (?, ?, ?, ?, ?)",
+                   [(actor, kind, i, json.dumps(item), now) for i, item in items])
+    db.commit()
+
+
+def actor_id(session) -> str:
+    actor = session.headers.get("Brava-ActorId")
+    if not actor:
+        raise RuntimeError("Brava's login did not return an account ID")
+    return actor
+
+
+def archive_favorites(db, session):
+    actor = actor_id(session)
+    items = fetch(session, f"{API}/cooking/favorite_cooks/").json()
+    if not isinstance(items, list):
+        raise RuntimeError("unexpected response from the favorites endpoint")
+    rows = [(actor, i["type"], str(i["id"]), n, json.dumps(i),
+             datetime.now(timezone.utc).isoformat()) for n, i in enumerate(items)]
+    had = db.execute("SELECT COUNT(*) FROM favorites WHERE actor_id = ?", (actor,)).fetchone()[0]
+    if had and not rows:
+        raise RuntimeError(f"Brava returned no favorites; keeping the {had} saved earlier")
+    with db:
+        db.execute("DELETE FROM favorites WHERE actor_id = ?", (actor,))
+        db.executemany("INSERT INTO favorites VALUES (?, ?, ?, ?, ?, ?)", rows)
+    print(f"  {len(rows)} favorites")
+
+
+def archive_settings(db, session):
+    actor = actor_id(session)
+    save_account(db, session, "identity", [("all", session.brava_identity)])
+    for kind, url in [("profile", f"{API}/publisher/v2/profile/?actor_id={actor}"),
+                      ("shop_account", f"{API}/shop/account/"),
+                      ("downloaded", f"{API}/publisher/v3/profile-prefs/{actor}/recipes/"),
+                      ("preferences", f"{PREFS}/{actor}/preferences")]:
+        save_account(db, session, kind, [("all", fetch(session, url).json())])
+
+
+def archive_list(db, session, kind: str, path: str, save=None, **extra):
     """Save every item of a list endpoint. How these lists page is not confirmed,
     so accept a plain list or {results, next}."""
-    url, params, saved = API + path, {"format": "json", "detail_level": 3, "limit": PAGE_SIZE}, 0
+    url, params, saved = API + path, {"format": "json", "detail_level": 3, "limit": PAGE_SIZE, **extra}, 0
     visited = set()
     while url and url not in visited:
         visited.add(url)
@@ -180,7 +239,7 @@ def archive_list(db, session, kind: str, path: str):
         items = page if isinstance(page, list) else page.get("results")
         if items is None:
             raise RuntimeError(f"unexpected response from {path}")
-        save_extras(db, kind, [(str(i["id"]), i) for i in items if i.get("id") is not None])
+        (save or partial(save_extras, db))(kind, [(str(i["id"]), i) for i in items if i.get("id") is not None])
         saved += len(items)
         print(f"  {saved} {kind} items", flush=True)
         url, params = (page.get("next") if isinstance(page, dict) else None), None
@@ -202,7 +261,9 @@ def archive_presets(db, session):
     """Save full details of every known preset: those in the preset list and the
     combinations that archived recipes use."""
     have = {i for (i,) in db.execute("SELECT id FROM extras WHERE kind = 'preset'")}
-    wanted = {s["id"] for (j,) in db.execute("SELECT json FROM recipes")
+    wanted = {s["id"] for (j,) in db.execute(
+                  "SELECT json FROM recipes UNION ALL "
+                  "SELECT json FROM account WHERE kind = 'own_recipe'")
               for p in cook_programs(json.loads(j)) for s in p["steps"]
               if s.get("type") == "preset" and s.get("id")}
     wanted |= {f"preset_{i}" for (i,) in db.execute(
@@ -224,7 +285,17 @@ def archive_presets(db, session):
 
 def archive_private(db, session):
     failed = []
+
+    def personal(kind, items):
+        save_account(db, session, kind, items)
+
     for label, step in [
+        ("favorites", lambda: archive_favorites(db, session)),
+        ("your own recipes", lambda: archive_list(
+            db, session, "own_recipe", "/publisher/recipev3/", personal, owner="true")),
+        ("account and preferences", lambda: archive_settings(db, session)),
+        ("cook history", lambda: archive_list(
+            db, session, "cooklog", "/cooking/cooklogs/", personal)),
         ("preset list", lambda: archive_list(db, session, "preset_list", "/cooking/preset/")),
         ("preset details", lambda: archive_presets(db, session)),
         ("v2 recipes", lambda: archive_list(db, session, "recipe_v2", "/publisher/recipe/")),
@@ -285,13 +356,16 @@ def stats(db):
           + ("; use --images" if urls - have else ""))
     for kind, n in db.execute("SELECT kind, COUNT(*) FROM extras GROUP BY kind"):
         print(f"{kind}: {n} saved")
+    print(f"favorites: {db.execute('SELECT COUNT(*) FROM favorites').fetchone()[0]} saved")
+    for kind, n in db.execute("SELECT kind, COUNT(*) FROM account GROUP BY kind"):
+        print(f"{kind}: {n} saved")
 
 
 def main():
     parser = argparse.ArgumentParser(description="Archive Brava's published recipes")
     parser.add_argument("--images", action="store_true", help="also download photos")
     parser.add_argument("--login", action="store_true",
-                        help="log in to also save presets and v2 recipes")
+                        help="log in to also save presets, v2 recipes and your account data")
     parser.add_argument("--limit", type=int, help="stop after this many recipes")
     parser.add_argument("--stats", action="store_true", help="only summarize recipes.db")
     args = parser.parse_args()
