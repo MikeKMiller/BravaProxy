@@ -48,7 +48,20 @@ If present, `actorId` is sent as `Brava-ActorId`. `GET Auth/token` validates the
 |---|---|
 | API | `cooking/cooklog/`, `cooking/cooklogs/`, `cooking/favorite_cooks/`, `cooking/metrics/`, `notifier/api/link_device/`, `notifier/api/unlink_device/` |
 | Pub | `v2/profile/`, `v3/profile/`, `v3/profile-prefs/<id>/recipes/` (plus `add/`, `delete/`), `v2/custom_cook/`, `v3/custom_cook/`, `v3/top_chef/`, `v3/article/`, `tag/` |
+| Prefs | `<actorId>/preferences` (all), `<actorId>/preferences/favorites` |
 | Shop | `account/`, `account/otp/`, `config/`, `comment/...`, `support/...` |
+
+## Favorites
+
+`GET API/cooking/favorite_cooks/` returns `[{"id": "preset_1202", "type": "preset", "count": 0}, ...]`
+(**verified**). Types seen: `preset`, `recipev3`.
+
+`GET Prefs/<actorId>/preferences/favorites` returns the same entries as JSON strings:
+`["{\"id\":\"preset_1202\",\"type\":\"preset\"}", ...]` (**verified**).
+
+To change them the app sends `POST Prefs/<actorId>/preferences/favorites/add` with
+`{"add": "{\"id\":...,\"type\":...}"}`, or `/delete` with `{"delete": "..."}`, and reads back a list
+of JSON strings. This comes from the app's code and was not tried on a real account.
 
 ## Cook programs
 

@@ -1,5 +1,6 @@
 """
 Public, read-only replacement for Brava's recipe API. Has no login and no writes.
+With personal=True (server.combined only) it also serves favorites and private recipes.
 
     gunicorn --threads 8 server.api:app
 """
@@ -9,6 +10,7 @@ from urllib.parse import urlencode
 
 from flask import Flask, Response, abort, jsonify, request
 
+from . import personal as accounts
 from .store import Store, image_id, sniff_image
 
 MAX_LIMIT = 100
@@ -36,10 +38,16 @@ def number(name: str, default: int) -> int:
         abort(400)
 
 
-def create_app(store: Store | None = None) -> Flask:
+def create_app(store: Store | None = None, personal: bool = False) -> Flask:
     app = Flask(__name__, static_folder=None)
     app.json.sort_keys = False
-    store = store or Store()
+    store = store or Store(writable=personal)
+    if personal:
+        accounts.register(app, store)
+
+    def own_recipes() -> list[dict]:
+        actor = accounts.current_account(store) if personal else None
+        return store.own_recipes(actor) if actor else []
 
     def base_url() -> str:
         return (os.environ.get("PUBLIC_URL") or request.host_url).rstrip("/")
@@ -58,6 +66,10 @@ def create_app(store: Store | None = None) -> Flask:
     @app.get("/publisher/recipev3/")
     def recipes():
         found = store.snapshot().published()
+        if request.args.get("owner", "").lower() == "true":
+            found = own_recipes()
+        elif "recipe_ids" in request.args:
+            found = found + own_recipes()
         if "recipe_ids" in request.args:
             ids = set(request.args["recipe_ids"].split(",")[:MAX_LIMIT])
             return jsonify([render(r) for r in found if str(r["id"]) in ids])
@@ -83,6 +95,8 @@ def create_app(store: Store | None = None) -> Flask:
     def recipe(rid):
         snap = store.snapshot()
         r = snap.recipes.get(rid)
+        if not r and (own := [o for o in own_recipes() if o["id"] == rid]):
+            return jsonify(render(own[0]))
         if not r or rid in snap.deleted or r.get("pub_status") != "P":
             abort(404)
         return jsonify(render(r))

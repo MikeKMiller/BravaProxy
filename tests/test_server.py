@@ -335,3 +335,99 @@ def test_api_before_first_edit(paths):
 
 def test_presets_match_in_any_order(public):
     assert public.get("/cooking/preset/?preset_ids=preset_1_2_3").json == [{"n": 1}]
+
+
+# ── favorites and private recipes (home server only) ──────────────────────────
+
+ME, OTHER = "user:me-1", "user:other-2"
+
+
+@pytest.fixture
+def home(paths):
+    db = sqlite3.connect(paths[0])
+    db.executescript("""
+        CREATE TABLE favorites (actor_id, type, id, position, json, fetched_at);
+        CREATE TABLE account (actor_id, kind, id, json, fetched_at);""")
+    for n, (kind, i) in enumerate([("preset", "preset_9"), ("recipev3", "2")]):
+        db.execute("INSERT INTO favorites VALUES (?, ?, ?, ?, ?, '')",
+                   (ME, kind, i, n, json.dumps({"id": i, "type": kind, "count": 5})))
+    own = {**editing.blank_recipe(77, 177, "Mine", "2024-01-01T00:00:00Z"), "pub_status": "P",
+           "recipe_type": "custom_cook"}
+    db.execute("INSERT INTO account VALUES (?, 'own_recipe', '77', ?, '')", (ME, json.dumps(own)))
+    db.commit()
+    db.close()
+    return api.create_app(Store(*paths, writable=True), personal=True).test_client()
+
+
+def change(client, action, item, actor=ME):
+    return client.post(f"/{actor}/preferences/favorites/{action}", json={action: json.dumps(item)})
+
+
+def favorite_ids(client, actor=ME):
+    return [f["id"] for f in client.get("/cooking/favorite_cooks/",
+                                        headers={"Brava-ActorId": actor}).get_json()]
+
+
+def test_favorites_match_brava_formats(home):
+    assert home.get("/cooking/favorite_cooks/").get_json()[1] == {
+        "id": "2", "type": "recipev3", "count": 5}
+    assert home.get(f"/{ME}/preferences/favorites").get_json() == [
+        '{"id":"preset_9","type":"preset"}', '{"id":"2","type":"recipev3"}']
+
+
+def test_favorites_add_remove_and_survive_restart(home, paths):
+    r = change(home, "add", {"id": "3", "type": "recipev3"})
+    assert json.loads(r.get_json()[-1]) == {"id": "3", "type": "recipev3"}
+    change(home, "delete", {"id": "2", "type": "recipev3"})
+    change(home, "delete", {"id": "never-there", "type": "recipev3"})
+    again = api.create_app(Store(*paths, writable=True), personal=True).test_client()
+    assert favorite_ids(again) == ["preset_9", "3"]
+    change(again, "add", {"id": "2", "type": "recipev3"})
+    assert favorite_ids(again) == ["preset_9", "2", "3"]
+
+
+def test_favorites_are_separate_per_account(home):
+    assert favorite_ids(home, OTHER) == []
+    change(home, "add", {"id": "1", "type": "recipev3"}, OTHER)
+    assert favorite_ids(home, OTHER) == ["1"]
+    assert favorite_ids(home) == ["preset_9", "2"]
+
+
+@pytest.mark.parametrize("item", ["x", [], {}, {"id": 5, "type": "recipev3"},
+                                  {"id": "../x", "type": "recipev3"}, {"id": "1", "type": "<b>"}])
+def test_bad_favorites_are_rejected(home, item):
+    assert change(home, "add", item).status_code == 400
+    assert favorite_ids(home) == ["preset_9", "2"]
+
+
+def test_other_websites_cannot_change_favorites(home):
+    url = f"/{ME}/preferences/favorites/add"
+    body = json.dumps({"add": json.dumps({"id": "1", "type": "recipev3"})})
+    assert home.post(url, data=body, content_type="text/plain").status_code == 400
+    assert home.post(url, data=body, content_type="application/x-www-form-urlencoded").status_code == 400
+
+
+def test_own_recipes_only_for_their_account(home):
+    listed = home.get("/publisher/recipev3/?owner=true&recipe_type=custom_cook").get_json()
+    assert [r["id"] for r in listed["results"]] == [77]
+    assert home.get("/publisher/recipev3/77/").status_code == 200
+    assert [r["id"] for r in home.get("/publisher/recipev3/?recipe_ids=1,77").get_json()] == [1, 77]
+    other = {"Brava-ActorId": OTHER}
+    assert home.get("/publisher/recipev3/?owner=true", headers=other).get_json()["count"] == 0
+    assert home.get("/publisher/recipev3/77/", headers=other).status_code == 404
+    assert 77 not in [r["id"] for r in home.get("/publisher/recipev3/").get_json()["results"]]
+
+
+def test_public_api_never_serves_personal_data(home, public):
+    assert public.get("/cooking/favorite_cooks/").status_code == 404
+    assert public.get(f"/{ME}/preferences/favorites").status_code == 404
+    assert change(public, "add", {"id": "1", "type": "recipev3"}).status_code in (404, 405)
+    assert public.get("/publisher/recipev3/77/").status_code == 404
+    assert public.get("/publisher/recipev3/?owner=true").get_json()["count"] == 0
+
+
+def test_home_server_works_with_an_archive_without_favorites(paths):
+    client = api.create_app(Store(*paths, writable=True), personal=True).test_client()
+    assert client.get("/cooking/favorite_cooks/").get_json() == []
+    change(client, "add", {"id": "1", "type": "recipev3"})
+    assert favorite_ids(client) == ["1"]

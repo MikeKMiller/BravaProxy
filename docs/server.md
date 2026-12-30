@@ -16,11 +16,39 @@ Brava's original and re-running `tools/archive.py` keeps your edits. **Back up `
 Works: `GET /publisher/recipev3/` (list, `recipe_ids`, `recipe_type`, paging, `detail_level`),
 `GET /publisher/recipev3/<id>/`, `GET /cooking/preset/`, and photos.
 
-Not built: Brava login, the home screen, favorites, cook logs, v2 recipes and the live device link
+`server.combined` (home use) also serves, per Brava account ID:
+
+- **Favorites**: `GET /cooking/favorite_cooks/`, `GET /<account>/preferences/favorites`, and `POST`
+  to its `add` and `delete`. Changes are kept in `edits.db` and survive re-running the archiver.
+- **Your private recipes**: `GET /publisher/recipev3/?owner=true`.
+
+The account comes from the `Brava-ActorId` header, or is the archived one if there is only one.
+These have **no login yet**: anyone on your network can read and change them. `server.api`, the
+public one, never serves them.
+
+Not built: Brava login, the home screen, cook logs, v2 recipes and the live device link
 (`devicenet`). **Neither the oven nor the app has been tested against this server**, and they will
 probably need some of these.
 
 Drafts are not served. Two archived recipes are drafts at Brava, so the API lists 1267 of 1269.
+
+## Local login (planned)
+
+Once the cloud is gone, the oven and app will have to sign in to this server instead.
+
+Known:
+
+- The app sends email and password to `/auth/mobile/token`, then `Authorization: BRAVA-TOKEN <token>`.
+- The token is a random string, not a signed one, so this server can issue its own.
+- `tools/archive.py --login` saves the rest of the login response (account ID, roles, links), so a
+  local login can return the same account and its favorites will match.
+- The oven uses `auth.brava.com`. The same endpoint also accepts `sn` or `serviceName` in place of
+  an email, so the oven probably signs in with its serial number.
+
+Still needed, **while the cloud is up**: a capture of the oven signing in (README, step 3). That
+only works if the oven accepts our certificate, and any local login depends on the same thing.
+
+Favorites and private recipes should require this login once it exists.
 
 ## Envoryx on Unraid
 

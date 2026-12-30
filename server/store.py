@@ -41,6 +41,11 @@ SCHEMA = """
     CREATE TABLE IF NOT EXISTS sessions (
         token_hash TEXT PRIMARY KEY, csrf TEXT NOT NULL, expires REAL NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS favorites (
+        actor_id TEXT NOT NULL, type TEXT NOT NULL, id TEXT NOT NULL,
+        favorite INTEGER NOT NULL, updated_at TEXT NOT NULL,
+        PRIMARY KEY (actor_id, type, id)
+    );
     CREATE TABLE IF NOT EXISTS login_failures (client TEXT NOT NULL, at REAL NOT NULL);
 """
 
@@ -179,6 +184,49 @@ class Store:
             return [json.loads(j) for _, j in rows]
         found = {parts(i): j for i, j in rows}
         return [json.loads(found[parts(i)]) for i in ids if parts(i) in found]
+
+    # ── per Brava account ─────────────────────────────────────────────────────
+
+    def _rows(self, path: Path, table: str, sql: str, args=()) -> list:
+        """Query a table that older databases don't have."""
+        if not path.exists():
+            return []
+        with closing(self._read(path)) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+                              (table,)).fetchone():
+                return []
+            return db.execute(sql, args).fetchall()
+
+    def accounts(self) -> list[str]:
+        return [a for (a,) in self._rows(self.recipes_db, "account",
+                                         "SELECT DISTINCT actor_id FROM account ORDER BY actor_id")]
+
+    def favorites(self, actor: str) -> list[dict]:
+        """Archived favorites in Brava's order, then ones added here."""
+        found = {(t, i): json.loads(j) for t, i, j in self._rows(
+            self.recipes_db, "favorites",
+            "SELECT type, id, json FROM favorites WHERE actor_id = ? ORDER BY position", (actor,))}
+        for t, i, favorite in self._rows(
+                self.edits_db, "favorites",
+                "SELECT type, id, favorite FROM favorites WHERE actor_id = ? ORDER BY updated_at",
+                (actor,)):
+            if favorite:
+                found.setdefault((t, i), {"id": i, "type": t, "count": 0})
+            else:
+                found.pop((t, i), None)
+        return list(found.values())
+
+    def set_favorite(self, actor: str, item_type: str, item_id: str, favorite: bool):
+        with self.edit(content=False) as db:
+            db.execute("INSERT OR REPLACE INTO favorites VALUES (?, ?, ?, ?, ?)",
+                       (actor, item_type, item_id, int(favorite), now()))
+
+    def own_recipes(self, actor: str) -> list[dict]:
+        """The account's private recipes, which the public catalogue leaves out."""
+        return [json.loads(j) for (j,) in self._rows(
+            self.recipes_db, "account",
+            "SELECT json FROM account WHERE actor_id = ? AND kind = 'own_recipe' ORDER BY id",
+            (actor,))]
 
     # ── writing ───────────────────────────────────────────────────────────────
 
