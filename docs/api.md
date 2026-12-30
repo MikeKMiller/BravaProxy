@@ -21,11 +21,11 @@ app's calls are not necessarily the oven's calls; captures will settle that.
 
 ## Authentication
 
-`POST Auth/token` with `{"email", "password"}` returns a token, sent on later requests as:
+`POST Auth/token` with `{"email", "password"}` returns `{"token", "actorId", ...}`. The token is sent on later requests as:
 
     Authorization: BRAVA-TOKEN <token>
 
-`GET Auth/token` validates it. `PUT Auth/xtoken?deny=` approves an oven's QR sign-in, adding
+If present, `actorId` is sent as `Brava-ActorId`. `GET Auth/token` validates the token. `PUT Auth/xtoken?deny=` approves an oven's QR sign-in, adding
 `, BRAVA-X-TOKEN <token>` to the header.
 
 ## Recipes
@@ -38,7 +38,7 @@ app's calls are not necessarily the oven's calls; captures will settle that.
 | `GET Pub/recipev3/?owner=true&recipe_type=custom_cook` | Your own custom cooks |
 | `POST Pub/recipev3/`, `PATCH`/`DELETE Pub/recipev3/<id>/` | Create, edit, delete custom cooks |
 | `GET Pub/recipe/?cooking_cms_ids=`, `Pub/recipe/<id>/` | Older v2 recipes. **Verified**: login required |
-| `GET API/cooking/preset/?preset_ids=&format=json&detail_level=3` | Ingredient presets. **Verified**: login required |
+| `GET API/cooking/preset/?preset_ids=&format=json&detail_level=3` | Ingredient presets, IDs like `preset_1147_1178`. **Verified**: login required |
 | `GET API/cooking/combo/<id>?format=json&detail_level=3` | Combos |
 | `GET Pub/v3/home/` | App home screen. **Verified**: login required |
 

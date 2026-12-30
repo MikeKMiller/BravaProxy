@@ -8,14 +8,19 @@ Safe to re-run: recipes are updated in place and saved images are skipped.
 Usage:
     python tools/archive.py                 # all recipes, no images
     python tools/archive.py --images        # also download recipe photos
+    python tools/archive.py --login         # also save presets and v2 recipes
     python tools/archive.py --limit 50      # quick trial
     python tools/archive.py --stats         # summarize recipes.db
+
+--login prompts for your Brava email and password. They are sent only to Brava's
+API; neither they nor the token are written to disk.
 
 If this machine's own DNS uses the Technitium override, run this before
 `technitium.py override`, or requests will come back to the proxy.
 """
 
 import argparse
+import getpass
 import json
 import sqlite3
 import sys
@@ -27,7 +32,9 @@ from pathlib import Path
 import requests
 
 DB_PATH = Path(__file__).parent.parent / "recipes.db"
-CATALOGUE = "https://api-94063.brava.com/publisher/recipev3/"
+API = "https://api-94063.brava.com"
+CATALOGUE = f"{API}/publisher/recipev3/"
+PRESET_BATCH = 20
 PAGE_SIZE = 25
 DELAY = 0.5  # seconds between requests
 
@@ -55,6 +62,11 @@ def open_db() -> sqlite3.Connection:
         );
         CREATE TABLE IF NOT EXISTS images (
             url TEXT PRIMARY KEY, content_type TEXT, data BLOB NOT NULL
+        );
+        -- kind: 'preset' (id like preset_1147_1178), 'preset_list' or 'recipe_v2'
+        CREATE TABLE IF NOT EXISTS extras (
+            kind TEXT, id TEXT, json TEXT NOT NULL, fetched_at TEXT NOT NULL,
+            PRIMARY KEY (kind, id)
         );
     """)
     return db
@@ -100,6 +112,94 @@ def archive_images(db, session):
         print(f"{failed} image(s) failed; re-run to retry them.")
 
 
+def login() -> requests.Session:
+    email = input("Brava email: ").strip()
+    password = getpass.getpass("Brava password: ")
+    session = requests.Session()
+    r = session.post(f"{API}/auth/mobile/token",
+                     json={"email": email, "password": password}, timeout=30)
+    try:
+        body = r.json()
+    except ValueError:
+        body = {}
+    if not r.ok or not body.get("token"):
+        raise RuntimeError(f"Brava login failed (HTTP {r.status_code}): "
+                           f"{body.get('error') or body.get('message') or 'no token returned'}")
+    session.headers["Authorization"] = f"BRAVA-TOKEN {body['token']}"
+    if body.get("actorId"):
+        session.headers["Brava-ActorId"] = str(body["actorId"])
+    print("Logged in.")
+    return session
+
+
+def save_extras(db, kind: str, items: list[tuple[str, dict]]):
+    now = datetime.now(timezone.utc).isoformat()
+    db.executemany("INSERT OR REPLACE INTO extras VALUES (?, ?, ?, ?)",
+                   [(kind, i, json.dumps(item), now) for i, item in items])
+    db.commit()
+
+
+def archive_list(db, session, kind: str, path: str):
+    """Save every item of a list endpoint. How these lists page is not confirmed,
+    so accept a plain list or {results, next}."""
+    url, params, saved = API + path, {"format": "json", "detail_level": 3, "limit": PAGE_SIZE}, 0
+    visited = set()
+    while url and url not in visited:
+        visited.add(url)
+        page = fetch(session, url, params=params).json()
+        items = page if isinstance(page, list) else page.get("results")
+        if items is None:
+            raise RuntimeError(f"unexpected response from {path}")
+        save_extras(db, kind, [(str(i["id"]), i) for i in items if i.get("id") is not None])
+        saved += len(items)
+        print(f"  {saved} {kind} items", flush=True)
+        url, params = (page.get("next") if isinstance(page, dict) else None), None
+        if url and not url.startswith(API + "/"):
+            raise RuntimeError(f"refusing to send the login token to {url}")
+        time.sleep(DELAY)
+
+
+def preset_key(item: dict) -> str:
+    return "preset_" + "_".join(str(p["id"]) for p in item.get("presets") or [])
+
+
+def archive_presets(db, session):
+    """Save the presets that archived recipes use."""
+    have = {i for (i,) in db.execute("SELECT id FROM extras WHERE kind = 'preset'")}
+    wanted = {s["id"] for (j,) in db.execute("SELECT json FROM recipes")
+              for p in cook_programs(json.loads(j)) for s in p["steps"]
+              if s.get("type") == "preset" and s.get("id")}
+    todo = sorted(wanted - have)
+    for n in range(0, len(todo), PRESET_BATCH):
+        batch = todo[n:n + PRESET_BATCH]
+        items = fetch(session, f"{API}/cooking/preset/", params={
+            "preset_ids": ",".join(batch), "format": "json", "detail_level": 3}).json()
+        if not isinstance(items, list):
+            raise RuntimeError("unexpected response from the preset endpoint")
+        save_extras(db, "preset", [(preset_key(i), i) for i in items])
+        print(f"  {min(n + PRESET_BATCH, len(todo))}/{len(todo)} presets requested", flush=True)
+        time.sleep(DELAY)
+
+
+def archive_private(db, session):
+    failed = []
+    for label, step in [
+        ("presets used by recipes", lambda: archive_presets(db, session)),
+        ("full preset list", lambda: archive_list(db, session, "preset_list", "/cooking/preset/")),
+        ("v2 recipes", lambda: archive_list(db, session, "recipe_v2", "/publisher/recipe/")),
+    ]:
+        print(f"Archiving {label}...")
+        try:
+            step()
+        except (RuntimeError, requests.RequestException, ValueError, KeyError, TypeError,
+                AttributeError) as e:
+            failed.append(label)
+            print(f"  FAILED: {type(e).__name__}: {e}")
+    if failed:
+        print(f"\nNOT fully archived: {', '.join(failed)}")
+    return not failed
+
+
 def cook_programs(recipe: dict) -> list[dict]:
     found = []
     for setup in recipe.get("setups") or []:
@@ -124,29 +224,41 @@ def stats(db):
         for step in (s for p in programs for s in p["steps"]):
             step_types[step.get("type")] += 1
             if step.get("type") == "preset":
-                presets.add(step.get("id"))
+                presets.add(str(step.get("id")))
     images = db.execute("SELECT COUNT(*) FROM images").fetchone()[0]
     print(f"{total} recipes, {images} images; {runnable} have a cook program "
           f"({scripted} with a heater script)")
     print(f"recipe types: {dict(types)}")
     print(f"cook step types: {dict(step_types)}")
-    print(f"{len(presets)} distinct presets referenced; their definitions need a login "
-          "and are NOT in this archive")
+    saved = {i for (i,) in db.execute("SELECT id FROM extras WHERE kind = 'preset'")}
+    missing = sorted(p for p in presets if p not in saved)
+    print(f"presets used by recipes: {len(presets)}, missing: {len(missing)}"
+          + (f" (e.g. {', '.join(missing[:5])}; use --login)" if missing else ""))
+    for kind, n in db.execute("SELECT kind, COUNT(*) FROM extras GROUP BY kind"):
+        print(f"{kind}: {n} saved")
 
 
 def main():
     parser = argparse.ArgumentParser(description="Archive Brava's published recipes")
     parser.add_argument("--images", action="store_true", help="also download photos")
+    parser.add_argument("--login", action="store_true",
+                        help="log in to also save presets and v2 recipes")
     parser.add_argument("--limit", type=int, help="stop after this many recipes")
     parser.add_argument("--stats", action="store_true", help="only summarize recipes.db")
     args = parser.parse_args()
     db = open_db()
+    ok = True
     if not args.stats:
+        account = login() if args.login else None  # fail early on a bad password
         session = requests.Session()
         archive_recipes(db, session, args.limit)
+        if account:
+            ok = archive_private(db, account)
         if args.images:
             archive_images(db, session)
     stats(db)
+    if not ok:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

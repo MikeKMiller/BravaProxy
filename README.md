@@ -93,19 +93,21 @@ python proxy/viewer.py dump <id>   # full request + response for a capture ID
 The v3 catalogue currently answers without a login, so it doesn't depend on interception:
 
 ```powershell
-python tools/archive.py --images
+python tools/archive.py --images --login
 ```
 
 This writes `recipes.db`. Run it before adding the DNS override. `recipes.db` is gitignored:
 the recipes and photos are Brava's and their users' content, so don't publish it.
 
-It does not cover presets or the older v2 recipes, which need a login. See [docs/api.md](docs/api.md).
+`--login` asks for your Brava email and password to also save presets and older v2 recipes.
+Neither is stored. The final summary lists anything missing; the login part has not yet been tried
+against a real account. Leave `--login` off to save only the public catalogue. API details: [docs/api.md](docs/api.md).
 
 ## Phases
 
 | Phase | Status | Goal |
 |-------|--------|------|
 | 1: Capture | **In progress** | Find out whether the oven accepts our certificate; record its traffic |
-| 2: Archive | **In progress** | v3 catalogue works; presets and v2 recipes need a login token |
+| 2: Archive | **In progress** | v3 catalogue works; `--login` for presets and v2 recipes is untested on a real account |
 | 3: Local server | Pending | Service that replaces the Brava cloud |
 | 4: New recipes | Pending | Generate cook programs with AI |
