@@ -1,0 +1,35 @@
+# The public API and the private admin are separate services on purpose. The API
+# has no login, no write access and no password in its environment.
+services:
+  api:
+    build: .
+    ports: ["8000:8000"]
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:-}
+    volumes:
+      - ./recipes.db:/archive/recipes.db:ro
+      - ./data:/data:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  admin:
+    build: .
+    command: gunicorn --bind 0.0.0.0:8000 --threads 8 server.admin:app
+    # Local to the host unless ADMIN_BIND is set. Never open this to the internet.
+    ports: ["${ADMIN_BIND:-127.0.0.1}:8001:8000"]
+    environment:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
+      ADMIN_TOTP_SECRET: ${ADMIN_TOTP_SECRET:-}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+      ALLOW_HTTP: ${ALLOW_HTTP:-0}
+    volumes:
+      - ./recipes.db:/archive/recipes.db:ro
+      - ./data:/data
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped

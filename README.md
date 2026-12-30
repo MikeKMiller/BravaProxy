@@ -100,14 +100,19 @@ This writes `recipes.db`. Run it before adding the DNS override. `recipes.db` is
 the recipes and photos are Brava's and their users' content, so don't publish it.
 
 `--login` also saves presets and older v2 recipes. It uses `BRAVA_USER` and `BRAVA_PASS` from the
-environment or `.env`, or asks for them. The final summary lists anything missing; the login part has not yet been tried
-against a real account. Leave `--login` off to save only the public catalogue. API details: [docs/api.md](docs/api.md).
+environment or `.env`, or asks for them. The final summary lists anything missing. A full run on
+2026-12-30 saved 1269 recipes, 1105 photos, 134 presets and 973 v2 recipes (2.4 GB). Leave `--login` off to save only the public catalogue. API details: [docs/api.md](docs/api.md).
+
+## Recipe server and management page
+
+Serves the archive and lets you edit recipes and categories behind a login. Setup for Envoryx on
+Unraid and for a public server: [docs/server.md](docs/server.md).
 
 ## Phases
 
 | Phase | Status | Goal |
 |-------|--------|------|
 | 1: Capture | **In progress** | Find out whether the oven accepts our certificate; record its traffic |
-| 2: Archive | **In progress** | v3 catalogue works; `--login` for presets and v2 recipes is untested on a real account |
-| 3: Local server | Pending | Service that replaces the Brava cloud |
+| 2: Archive | Done | Catalogue, photos, presets and v2 recipes |
+| 3: Local server | **In progress** | Recipe API and management page work; login, home and the device link are not built, and no oven has been tested |
 | 4: New recipes | Pending | Generate cook programs with AI |

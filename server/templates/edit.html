@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}{{ r.title }}{% endblock %}
+{% macro field(name, label, value, long=false) %}
+<label>{{ label }}{% if long %}<textarea name="{{ name }}" rows="{{ [(value or '').count('\n') + 2, 4] | max }}">
+{{ form.get(name, value) }}</textarea>{% else %}<input name="{{ name }}" value="{{ form.get(name, value) }}">{% endif %}</label>
+{% endmacro %}
+{% macro row_tools(prefix, n, what) %}
+<label class="pos">Position <input name="{{ prefix }}-pos" value="{{ form.get(prefix ~ '-pos', n) }}" inputmode="decimal"></label>
+<label class="check"><input type="checkbox" name="{{ prefix }}-remove"{% if prefix ~ '-remove' in form %} checked{% endif %}> Remove {{ what }}</label>
+{% endmacro %}
+{% macro action(name, label, class='') %}
+<form method="post" action="{{ url_for('act', rid=r.id, action=name) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="quiet {{ class }}">{{ label }}</button></form>
+{% endmacro %}
+{% block main %}
+<h1>{{ r.title }}</h1>
+<p class="muted">ID {{ r.id }} · {{ (r.recipe_type or '').replace('_', ' ') }}{% if r.author %} · by {{ r.author.display_name }}{% endif %}{% if edited %} · <span class="badge">{{ 'edited' if original else 'yours' }}</span>{% endif %}{% if deleted %} · <span class="badge bad">deleted</span>{% endif %}</p>
+<div class="actions">
+  {{ action('duplicate', 'Duplicate') }}
+  {% if deleted %}{{ action('restore', 'Restore') }}{% else %}{{ action('delete', 'Delete', 'bad') }}{% endif %}
+  {% if original and edited %}{{ action('revert', "Discard edits, use Brava's original", 'bad') }}{% endif %}
+  <a href="{{ url_for('edit_json', rid=r.id) }}">Edit all fields as JSON</a>
+</div>
+
+<form method="post" enctype="multipart/form-data" action="{{ url_for('edit', rid=r.id) }}">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="save"><button>Save changes</button>
+<label class="check"><input type="checkbox" name="published"{% if (form and 'published' in form) or (not form and r.pub_status == 'P') %} checked{% endif %}> Published</label></div>
+
+<section><h2>Details</h2>
+{% if photo %}<img class="photo" src="{{ url_for('image', iid=photo) }}" alt="Current photo">{% elif r.photo %}<p class="muted">The photo isn't in the archive.</p>{% endif %}
+{{ field('r-title', 'Title', e.show_text(r.title)) }}
+{{ field('r-subtitle', 'Subtitle', e.show_text(r.subtitle)) }}
+{{ field('r-flavor_text', 'Description', e.show_text(r.flavor_text), true) }}
+<label>{{ 'Replace photo' if r.photo else 'Add photo' }} (JPEG, PNG or WebP) <input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
+{% if r.photo %}<label class="check"><input type="checkbox" name="remove-photo"> Remove photo</label>{% endif %}
+</section>
+
+<section><h2>Categories</h2>
+<div class="choices">{% for c in categories %}<label class="check"><input type="checkbox" name="category" value="{{ c.name }}"{% if c.name in chosen %} checked{% endif %}> {{ c.name }}</label>{% endfor %}</div>
+</section>
+
+{% for s in r.setups %}{% set si = loop.index0 %}{% set p = e.program(s) %}
+<section><h2>Cook program{% if r.setups | length > 1 %} {{ loop.index }}{% endif %}</h2>
+<p class="muted">{{ s.name }}</p>
+{% if p and p.steps is not none and p.steps is defined %}
+{% for step in p.steps %}{% set name = 'cook%d-%d' % (si, loop.index0) %}
+<fieldset><legend>{{ loop.index }}. {{ step.type.replace('_', ' ') }}</legend>
+{% if step.type in ('preset', 'recipe', 'combo') %}<p class="muted">Uses {{ step.id }}</p>{% endif %}
+{% if step.displayName %}<p>{{ step.displayName }}</p>{% endif %}
+{% if step.steps %}<p class="muted">Contains {{ step.steps | length }} nested steps. Edit them as JSON.</p>{% endif %}
+{% if step.script %}<p class="warn">This step also has a heater script that the fields here don't change. The oven may follow the script instead; edit it as JSON.</p>{% endif %}
+<div class="fields">
+{% for key, (label, show, _) in e.COOK_FIELDS.items() if key in step %}{{ field(name ~ '-' ~ key, label, show(step[key])) }}{% endfor %}
+{{ row_tools(name, loop.index, 'step') }}
+</div></fieldset>
+{% else %}<p>No steps yet.</p>{% endfor %}
+<p class="add">Save and add step: {% for kind in e.STEP_DEFAULTS %}<button class="quiet" name="cook{{ si }}-add" value="{{ kind }}">{{ kind.replace('_', ' ') }}</button> {% endfor %}</p>
+{% endif %}
+{% if s.procedure %}
+<p class="warn">This program is a heater script. It is saved exactly as typed and not checked.</p>
+{{ field('setup%d-procedure' % si, 'Heater script', e.show_text(s.procedure), true) }}
+{% endif %}
+</section>
+{% endfor %}
+
+{% for i in r.instruction_sets %}{% set ii = loop.index0 %}
+<section><h2>Ingredients{% if r.instruction_sets | length > 1 %}: {{ i.name }}{% endif %}</h2>
+{% for g in i.ingredients %}{% set name = 'ing%d-%d' % (ii, loop.index0) %}
+<div class="fields row">
+{% for key, (label, show, _) in e.INGREDIENT_FIELDS.items() if key == 'ingredient_name' or not g.header %}
+{{ field(name ~ '-' ~ key, 'Heading' if g.header else ('Name (blank: ' ~ names[g.ingredient] ~ ')') if key == 'ingredient_name' and names.get(g.ingredient) else label, show(g[key])) }}
+{% endfor %}
+{{ row_tools(name, loop.index, '') }}
+</div>
+{% endfor %}
+<p class="add"><button class="quiet" name="ing{{ ii }}-add" value="1">Save and add ingredient</button></p>
+
+<h2>Instructions{% if r.instruction_sets | length > 1 %}: {{ i.name }}{% endif %}</h2>
+{% for step in i.steps %}{% set name = 'step%d-%d' % (ii, loop.index0) %}
+<fieldset><legend>Step {{ loop.index }}</legend>
+{{ field(name ~ '-title', 'Title', e.show_text(step.title)) }}
+{{ field(name ~ '-description', 'Text (Markdown: + starts a bullet, **bold**)', e.show_text(step.description), true) }}
+<div class="fields">{{ row_tools(name, loop.index, 'step') }}</div>
+</fieldset>
+{% endfor %}
+<p class="add"><button class="quiet" name="step{{ ii }}-add" value="1">Save and add instruction</button></p>
+</section>
+{% endfor %}
+<button>Save changes</button>
+</form>
+{% endblock %}

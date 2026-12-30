@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Categories{% endblock %}
+{% macro fields(c) %}
+<label>Name <input name="name" value="{{ c.name }}" required maxlength="60"></label>
+<label>Notes <input name="notes" value="{{ c.notes }}"></label>
+<input type="hidden" name="filter_operation" value="{{ c.filter_operation or 'OR' }}">
+{% endmacro %}
+{% block main %}
+<h1>Categories</h1>
+<p class="muted">Brava calls these tags. Renaming one updates every recipe that uses it.</p>
+<h2>New category</h2>
+<form class="bar" method="post"><input type="hidden" name="csrf" value="{{ csrf }}">{{ fields({}) }}<button>Add</button></form>
+<h2>All categories</h2>
+{% for key, c in rows if not c.deleted %}
+<form class="bar row" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="key" value="{{ key }}">
+{{ fields(c) }}
+<button>Save</button><button class="quiet bad" name="action" value="delete">Delete</button>
+<a href="{{ url_for('recipes', category=c.name) }}">{{ counts.get(c.name, 0) }} recipes</a></form>
+{% endfor %}
+{% if rows | selectattr('1.deleted') | list %}
+<h2>Deleted</h2>
+{% for key, c in rows if c.deleted %}
+<form class="bar row" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="key" value="{{ key }}">
+<input type="hidden" name="name" value="{{ c.name }}"><input type="hidden" name="notes" value="{{ c.notes }}"><input type="hidden" name="filter_operation" value="{{ c.filter_operation or 'OR' }}">
+<span>{{ c.name }}</span><button class="quiet">Restore to its recipes</button></form>
+{% endfor %}{% endif %}
+{% endblock %}
