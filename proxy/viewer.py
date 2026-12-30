@@ -8,6 +8,7 @@ Usage:
     python proxy/viewer.py json             # Brava responses with JSON bodies (pretty)
     python proxy/viewer.py urls             # unique Brava URL paths, sorted
     python proxy/viewer.py ws               # all captured WebSocket frames
+    python proxy/viewer.py tls              # did each client accept our certificate?
     python proxy/viewer.py ws-dump <id>     # full content of one WS frame
 """
 
@@ -150,6 +151,23 @@ def cmd_ws_dump(db, frame_id):
         print(text)
 
 
+def cmd_tls(db):
+    rows = db.execute("""
+        SELECT client, sni,
+               SUM(event = 'intercepted'), SUM(event = 'rejected'), SUM(event = 'passthrough'),
+               MAX(CASE WHEN event = 'rejected' THEN detail END)
+        FROM tls_events GROUP BY client, sni ORDER BY client, sni
+    """).fetchall()
+    if not rows:
+        print("No TLS connections seen yet. Is DNS (or the phone's proxy) pointing here?")
+        return
+    for client, sni, ok, rejected, passed, detail in rows:
+        verdict = "READABLE" if ok else "REJECTED OUR CERT"
+        print(f"{client:<16} {sni or '(no SNI)':<45} {verdict}  rejected={rejected} passthrough={passed}")
+        if detail and not ok:
+            print(f"{'':<16} {detail}")
+
+
 def _ws_preview(content, max_len: int = 80) -> str:
     text = _try_decode(content)
     try:
@@ -189,6 +207,8 @@ def main():
         cmd_urls(db)
     elif cmd == "ws":
         cmd_ws(db)
+    elif cmd == "tls":
+        cmd_tls(db)
     elif cmd == "ws-dump" and len(args) > 1:
         cmd_ws_dump(db, int(args[1]))
     else:

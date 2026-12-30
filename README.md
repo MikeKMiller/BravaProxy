@@ -32,37 +32,55 @@ pip install -r requirements.txt
 .\start-headless.ps1 # mitmdump, logs only
 ```
 
-### 3. Android — install the CA cert
+### 3. Oven: DNS redirect
 
-1. Connect your phone to the same WiFi as this machine.
-2. Go to **WiFi settings → (your network) → Modify → Advanced → Proxy → Manual**
-   - Host: `<this machine's LAN IP>`
-   - Port: `8080`
-3. On the phone browser visit **http://mitm.it** and download the Android cert.
-4. Install it: **Settings → Security → Install from storage** (or Encryption & credentials).
-5. Open the Brava app and use it normally. Watch the console / mitmweb for traffic.
+Hosts the oven calls, from the Technitium log in `brava_query_logs.csv`:
 
-> **Android 7+ note:** Apps targeting API 24+ only trust system CAs, not user-installed ones.
-> If the Brava app ignores your proxy cert, see `docs/android-cert-pinning.md`.
+| Host | Likely purpose |
+|------|----------------|
+| `auth.brava.com` | Login / tokens |
+| `api-94063.brava.com` | Main API, likely recipes |
+| `prefs.brava.com` | Preferences and settings |
+| `devicenet.brava.com` | Device link, likely live cook status |
+| `images.bravacontent.com` | Recipe images |
+| `brava-files-oven-incoming-prod.s3-accelerate.amazonaws.com` | Log uploads (not redirected) |
+| `logs.brava.com` | Already gone from DNS |
 
-### 4. Brava Appliance — DNS redirect
+1. Give the oven a DHCP reservation. The log shows it at `.144`; it is now `.145`.
+2. Copy `.env.example` to `.env` and fill it in.
+3. If you ever ran the old `fix-hosts` command, run `python tools/technitium.py remove-hosts`
+   as Administrator. It pinned IPs that Brava has since rotated.
+4. Allow inbound TCP 443 through Windows Firewall, then as Administrator run `.\start-appliance.ps1`.
+5. Run `python tools/technitium.py override`, then power-cycle the oven so it drops cached DNS.
+6. Use the oven, then run `python proxy/viewer.py tls`:
+   - **READABLE**: the oven accepts our certificate and its traffic is in `capture.db`.
+   - **REJECTED OUR CERT**: the oven checks certificates. After 3 rejections per host the proxy
+     passes that host through untouched so the oven keeps working. Capture the app instead.
 
-Once you've identified the domains via the Android app:
+To undo everything: `python tools/technitium.py remove`. While the override is active the oven
+depends on this machine being up.
 
-1. Add DNS A records pointing each Brava domain to this machine's LAN IP.
-2. The oven connects to this machine on port 443.
-3. Run mitmproxy on port 443 (requires admin / elevated prompt):
+The proxy looks Brava hosts up over DNS-over-HTTPS, so the override can't loop it back to itself.
 
-```powershell
-mitmweb --listen-port 443 --web-port 8081 -s proxy/addon.py
-```
+### 4. App: phone proxy
 
-> The oven may reject the mitmproxy cert if it validates TLS strictly.
-> Check `capture.db` for TLS errors. Many IoT devices don't pin certs.
+Start `.\start.ps1`, set the phone's WiFi proxy to `<this machine's LAN IP>:8080`, then visit
+**http://mitm.it** on the phone to install the certificate.
+
+- **iPhone / iPad (try first):** after installing the profile, also enable it under
+  Settings > General > About > Certificate Trust Settings. The Android app (1.20.8) has no pinned
+  certificates, so the iOS app probably doesn't either.
+- **Android:** the Brava app trusts only system certificates, so this will not work on a stock
+  phone. It needs a rooted device or emulator with the certificate in the system store.
+
+Browse, search, open recipes and start a cook, then check `viewer.py tls` and `viewer.py urls`.
+
+> `capture.db` contains your login tokens. It is gitignored; don't share it.
 
 ## Viewing captured traffic
 
 ```powershell
+python proxy/viewer.py tls         # did each client accept our certificate?
 python proxy/viewer.py domains     # all domains seen, sorted by frequency
 python proxy/viewer.py brava       # Brava-only requests
 python proxy/viewer.py urls        # unique Brava endpoints
@@ -70,10 +88,26 @@ python proxy/viewer.py json        # Brava JSON responses (pretty-printed)
 python proxy/viewer.py dump <id>   # full request + response for a capture ID
 ```
 
+## Archive the recipes (do this first)
+
+The v3 catalogue currently answers without a login, so it doesn't depend on interception:
+
+```powershell
+python tools/archive.py --images --login
+```
+
+This writes `recipes.db`. Run it before adding the DNS override. `recipes.db` is gitignored:
+the recipes and photos are Brava's and their users' content, so don't publish it.
+
+`--login` also saves presets and older v2 recipes. It uses `BRAVA_USER` and `BRAVA_PASS` from the
+environment or `.env`, or asks for them. The final summary lists anything missing; the login part has not yet been tried
+against a real account. Leave `--login` off to save only the public catalogue. API details: [docs/api.md](docs/api.md).
+
 ## Phases
 
 | Phase | Status | Goal |
 |-------|--------|------|
-| 1 — Capture | **In progress** | Intercept all app + oven traffic, identify all endpoints |
-| 2 — Scrape | Pending | Query Brava API directly to pull all ~5000 recipes |
-| 3 — Local server | Pending | FastAPI service that replaces Brava cloud entirely |
+| 1: Capture | **In progress** | Find out whether the oven accepts our certificate; record its traffic |
+| 2: Archive | **In progress** | v3 catalogue works; `--login` for presets and v2 recipes is untested on a real account |
+| 3: Local server | Pending | Service that replaces the Brava cloud |
+| 4: New recipes | Pending | Generate cook programs with AI |
