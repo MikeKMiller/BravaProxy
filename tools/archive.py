@@ -30,6 +30,7 @@ import time
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests
 
@@ -39,6 +40,9 @@ DB_PATH = Path(__file__).parent.parent / "recipes.db"
 API = "https://api-94063.brava.com"
 CATALOGUE = f"{API}/publisher/recipev3/"
 PRESET_BATCH = 20
+IMAGE_KEYS = {"photo", "image", "setup_photo"}
+IMAGE_HOSTS = {"bravacms-publisher-prod.s3.amazonaws.com", "images.bravacontent.com",
+               "ugc-prod.bravacontent.com"}
 PAGE_SIZE = 25
 DELAY = 0.5  # seconds between requests
 
@@ -95,8 +99,30 @@ def archive_recipes(db, session, limit: int | None):
         time.sleep(DELAY)
 
 
+def image_urls(db) -> set[str]:
+    """Every Brava-hosted photo in the archive, including step and ingredient photos.
+    Other people's profile pictures are left out."""
+    found = set()
+
+    def walk(node, key=""):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if k != "author":
+                    walk(v, k)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v, key)
+        elif (key in IMAGE_KEYS and isinstance(node, str)
+              and urlsplit(node).scheme == "https" and urlsplit(node).hostname in IMAGE_HOSTS):
+            found.add(node)
+
+    for (j,) in db.execute("SELECT json FROM recipes UNION ALL SELECT json FROM extras"):
+        walk(json.loads(j))
+    return found
+
+
 def archive_images(db, session):
-    urls = {json.loads(j).get("photo") for (j,) in db.execute("SELECT json FROM recipes")}
+    urls = image_urls(db)
     have = {u for (u,) in db.execute("SELECT url FROM images")}
     todo = sorted(u for u in urls - have if u)
     failed = 0
@@ -173,11 +199,14 @@ def preset_parts(preset_id: str) -> tuple[str, ...]:
 
 
 def archive_presets(db, session):
-    """Save the presets that archived recipes use."""
+    """Save full details of every known preset: those in the preset list and the
+    combinations that archived recipes use."""
     have = {i for (i,) in db.execute("SELECT id FROM extras WHERE kind = 'preset'")}
     wanted = {s["id"] for (j,) in db.execute("SELECT json FROM recipes")
               for p in cook_programs(json.loads(j)) for s in p["steps"]
               if s.get("type") == "preset" and s.get("id")}
+    wanted |= {f"preset_{i}" for (i,) in db.execute(
+        "SELECT id FROM extras WHERE kind = 'preset_list'")}
     todo = sorted(wanted - have)
     for n in range(0, len(todo), PRESET_BATCH):
         batch = todo[n:n + PRESET_BATCH]
@@ -196,8 +225,8 @@ def archive_presets(db, session):
 def archive_private(db, session):
     failed = []
     for label, step in [
-        ("presets used by recipes", lambda: archive_presets(db, session)),
-        ("full preset list", lambda: archive_list(db, session, "preset_list", "/cooking/preset/")),
+        ("preset list", lambda: archive_list(db, session, "preset_list", "/cooking/preset/")),
+        ("preset details", lambda: archive_presets(db, session)),
         ("v2 recipes", lambda: archive_list(db, session, "recipe_v2", "/publisher/recipe/")),
     ]:
         print(f"Archiving {label}...")
@@ -246,6 +275,14 @@ def stats(db):
     missing = sorted(p for p in presets if p not in saved)
     print(f"presets used by recipes: {len(presets)}, missing: {len(missing)}"
           + (f" (e.g. {', '.join(missing[:5])}; use --login)" if missing else ""))
+    listed = {f"preset_{i}" for (i,) in db.execute(
+        "SELECT id FROM extras WHERE kind = 'preset_list'")}
+    if listed:
+        print(f"presets in Brava's list: {len(listed)}, without details: {len(listed - saved)}")
+    urls = image_urls(db)
+    have = {u for (u,) in db.execute("SELECT url FROM images")}
+    print(f"photos known: {len(urls)}, missing: {len(urls - have)}"
+          + ("; use --images" if urls - have else ""))
     for kind, n in db.execute("SELECT kind, COUNT(*) FROM extras GROUP BY kind"):
         print(f"{kind}: {n} saved")
 
