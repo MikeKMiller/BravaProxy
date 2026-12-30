@@ -12,8 +12,9 @@ Usage:
     python tools/archive.py --limit 50      # quick trial
     python tools/archive.py --stats         # summarize recipes.db
 
---login prompts for your Brava email and password. They are sent only to Brava's
-API; neither they nor the token are written to disk.
+--login uses BRAVA_USER and BRAVA_PASS from the environment or .env, and prompts
+for whichever is missing. They are sent only to Brava's API, and this script does
+not write them or the token to disk.
 
 If this machine's own DNS uses the Technitium override, run this before
 `technitium.py override`, or requests will come back to the proxy.
@@ -22,6 +23,7 @@ If this machine's own DNS uses the Technitium override, run this before
 import argparse
 import getpass
 import json
+import os
 import sqlite3
 import sys
 import time
@@ -30,6 +32,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import requests
+
+import technitium  # noqa: F401  (importing it loads .env)
 
 DB_PATH = Path(__file__).parent.parent / "recipes.db"
 API = "https://api-94063.brava.com"
@@ -113,8 +117,8 @@ def archive_images(db, session):
 
 
 def login() -> requests.Session:
-    email = input("Brava email: ").strip()
-    password = getpass.getpass("Brava password: ")
+    email = os.environ.get("BRAVA_USER") or input("Brava email: ").strip()
+    password = os.environ.get("BRAVA_PASS") or getpass.getpass("Brava password: ")
     session = requests.Session()
     r = session.post(f"{API}/auth/mobile/token",
                      json={"email": email, "password": password}, timeout=30)

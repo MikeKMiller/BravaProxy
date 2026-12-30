@@ -99,8 +99,8 @@ python tools/archive.py --images --login
 This writes `recipes.db`. Run it before adding the DNS override. `recipes.db` is gitignored:
 the recipes and photos are Brava's and their users' content, so don't publish it.
 
-`--login` asks for your Brava email and password to also save presets and older v2 recipes.
-Neither is stored. The final summary lists anything missing; the login part has not yet been tried
+`--login` also saves presets and older v2 recipes. It uses `BRAVA_USER` and `BRAVA_PASS` from the
+environment or `.env`, or asks for them. The final summary lists anything missing; the login part has not yet been tried
 against a real account. Leave `--login` off to save only the public catalogue. API details: [docs/api.md](docs/api.md).
 
 ## Phases
