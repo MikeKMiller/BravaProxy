@@ -74,6 +74,11 @@ class GenerateError(Exception):
     """Anything that stops a recipe being produced, with a message for the user."""
 
 
+def _http_error(e) -> "GenerateError":
+    detail = e.read().decode("utf-8", "replace")[:300]
+    return GenerateError(f"The AI service returned HTTP {e.code}. {detail}")
+
+
 class ClaudeModel:
     """Calls the Claude Messages API over HTTPS."""
 
@@ -95,11 +100,12 @@ class ClaudeModel:
         try:
             with urllib.request.urlopen(req, timeout=120) as r:
                 answer = json.load(r)
-        except urllib.error.HTTPError as e:
-            detail = e.read().decode("utf-8", "replace")[:300]
-            raise GenerateError(f"The AI service returned HTTP {e.code}. {detail}") from None
+        except urllib.error.HTTPError as e:  # noqa: F841 (handled just below)
+            raise _http_error(e) from None
         except (urllib.error.URLError, TimeoutError) as e:
             raise GenerateError(f"Could not reach the AI service: {e}") from None
+        if answer.get("stop_reason") == "max_tokens":
+            raise GenerateError("The AI reply was cut off (too long). Try a simpler request.")
         parts = [b.get("text", "") for b in answer.get("content", []) if b.get("type") == "text"]
         if not any(parts):
             raise GenerateError("The AI service returned no text.")

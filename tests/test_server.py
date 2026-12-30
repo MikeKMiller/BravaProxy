@@ -321,6 +321,32 @@ def test_every_photo_is_served_locally(paths, public):
     assert public.get("/cooking/preset/?preset_ids=9").json[0]["setups"][0]["photo"] == local
 
 
+def test_archive_skips_non_images(paths, tmp_path, monkeypatch):
+    monkeypatch.setenv("IMAGES_DIR", str(tmp_path / "images"))
+    db = sqlite3.connect(paths[0])
+    db.execute("DROP TABLE images")
+    db.execute("CREATE TABLE images (url TEXT PRIMARY KEY, content_type, path TEXT NOT NULL)")
+    db.execute("CREATE TABLE account (kind, id, actor_id, json, fetched_at)")
+    r = json.loads(db.execute("SELECT json FROM recipes WHERE id = 1").fetchone()[0])
+    r["photo"] = "https://images.bravacontent.com/good.jpg"
+    r["raw_ingredients"] = [{"photo": "https://images.bravacontent.com/bad.html"}]
+    db.execute("UPDATE recipes SET json = ? WHERE id = 1", (json.dumps(r),))
+    db.commit()
+
+    class Reply:
+        def __init__(self, content): self.content, self.headers = content, {"content-type": "x"}
+    replies = {"https://images.bravacontent.com/good.jpg": Reply(JPEG),
+               "https://images.bravacontent.com/bad.html": Reply(b"<html>nope</html>")}
+    monkeypatch.setattr(archive, "fetch", lambda session, url: replies[url])
+    monkeypatch.setattr(archive, "DELAY", 0)
+    archive.archive_images(db, object())
+    saved = archive.saved_images(db)
+    assert "https://images.bravacontent.com/good.jpg" in saved
+    assert "https://images.bravacontent.com/bad.html" not in saved
+    files = [p.name for p in (tmp_path / "images").iterdir()]
+    assert files == [image_id("https://images.bravacontent.com/good.jpg") + ".jpg"]
+
+
 def test_extracting_photos(paths, make, public, tmp_path, monkeypatch):
     make()  # creates edits.db
     upload = JPEG + b"upload"

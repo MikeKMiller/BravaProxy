@@ -44,7 +44,7 @@ import requests
 import technitium  # noqa: F401  (importing it loads .env)
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from server.store import PHOTO_KEYS, image_id, images_dir, save_photo  # noqa: E402
+from server.store import PHOTO_KEYS, image_id, images_dir, save_photo, sniff_image  # noqa: E402
 
 DB_PATH = Path(__file__).parent.parent / "recipes.db"
 API = "https://api-94063.brava.com"
@@ -204,6 +204,10 @@ def archive_images(db, session):
     for n, url in enumerate(todo, 1):
         try:
             r = fetch(session, url)
+            if sniff_image(r.content) is None:
+                failed += 1
+                print(f"  SKIP {url}: not a recognized image")
+                continue
             db.execute("INSERT OR REPLACE INTO images VALUES (?, ?, ?)",
                        (url, r.headers.get("content-type"),
                         save_photo(images_dir(), image_id(url), r.content)))

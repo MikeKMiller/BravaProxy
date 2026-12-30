@@ -121,3 +121,18 @@ def test_serves_generated_recipe_once_published(store):
     got = client.get(f"/publisher/recipev3/{rid}/?detail_level=2").json
     assert got["title"] == "Soy-glazed salmon"
     assert got["setups"][0]["custom_cook"]["procedure"]["steps"][1]["fixedTime"] == 600
+
+
+def test_cut_off_reply_is_a_clear_error(monkeypatch):
+    import io
+    import urllib.request
+    from contextlib import contextmanager
+    answer = {"stop_reason": "max_tokens", "content": [{"type": "text", "text": "{\"title\": \"x"}]}
+
+    @contextmanager
+    def fake_urlopen(req, timeout=0):
+        yield io.BytesIO(json.dumps(answer).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(generate.GenerateError, match="cut off"):
+        generate.ClaudeModel(api_key="k").complete("s", "u")
