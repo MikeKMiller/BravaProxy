@@ -66,6 +66,9 @@ SCHEMA = """
     CREATE TABLE IF NOT EXISTS monitor (
         id INTEGER PRIMARY KEY, owner TEXT NOT NULL, until REAL NOT NULL, state TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS app_tokens (
+        id INTEGER PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, actor_id TEXT NOT NULL, created_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS login_failures (client TEXT NOT NULL, at REAL NOT NULL);
 """
 
@@ -304,8 +307,15 @@ class Store:
 
     def home_screen(self, actor: str) -> dict | list | None:
         """Brava's home screen as archived for this account."""
+        return self._account_item(actor, "home")
+
+    def identity(self, actor: str) -> dict | None:
+        """Brava's login response for this account, without its token."""
+        return self._account_item(actor, "identity")
+
+    def _account_item(self, actor: str, kind: str):
         rows = self._rows(self.recipes_db, "account",
-                          "SELECT json FROM account WHERE actor_id = ? AND kind = 'home'", (actor,))
+                          "SELECT json FROM account WHERE actor_id = ? AND kind = ?", (actor, kind))
         return json.loads(rows[0][0]) if rows else None
 
     def preset_name(self, preset_id: str) -> str | None:

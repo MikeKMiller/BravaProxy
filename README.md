@@ -154,7 +154,7 @@ Unraid and for a public server: [docs/server.md](docs/server.md).
 |-------|--------|------|
 | 1: Capture | **In progress** | Find out whether the oven accepts our certificate; record its traffic |
 | 2: Archive | Done | Catalogue, photos, presets and v2 recipes |
-| 3: Local server | **In progress** | Recipe API, management page, favorites, alerts and our own live link all work and are tested; login and the home screen are not built. Plan for login: [docs/server.md](docs/server.md#local-login-planned) |
+| 3: Local server | **In progress** | Recipe API, management page, favorites, home screen, alerts, our own live link and the app's sign-in are built and tested with imitation clients; the oven's sign-in is not built. See [docs/server.md](docs/server.md#local-login) |
 | 4: New recipes | **In progress** | Generate recipes, cook program included, with Claude (admin: Generate with AI) |
 
 The code and its tests run here; what is left needs the real oven on its network: the certificate

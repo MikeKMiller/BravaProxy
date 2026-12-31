@@ -1,8 +1,9 @@
 """
 Favorites and private recipes, kept separately for each Brava account ID.
 
-Only server.combined (home use) turns this on. There is no login: anyone who can
-reach the server can read and change favorites. The public server.api never has it.
+Only server.combined (home use) turns this on; the public server.api never has it.
+With APP_EMAIL and APP_PASSWORD set (see login.py) it needs a sign-in. Otherwise
+anyone who can reach the server can read and change favorites.
 
 Archived favorites come from recipes.db; changes go to edits.db, so re-running
 tools/archive.py does not undo them.
@@ -13,6 +14,7 @@ import re
 
 from flask import Flask, abort, jsonify, request
 
+from .login import AppLogin
 from .store import Store
 
 ACCOUNT = re.compile(r"[\w:.-]{1,80}")
@@ -22,8 +24,10 @@ MAX_BODY = 4096
 MAX_FAVORITES = 2000
 
 
-def current_account(store: Store) -> str | None:
-    """The account the app names, or the only one archived."""
+def current_account(store: Store, login: AppLogin | None = None) -> str | None:
+    """The signed-in account. Without a login: the one the app names, or the only one archived."""
+    if login:
+        return login.signed_in()
     actor = request.headers.get("Brava-ActorId")
     if actor:
         return actor if ACCOUNT.fullmatch(actor) else abort(400)
@@ -31,7 +35,21 @@ def current_account(store: Store) -> str | None:
     return accounts[0] if len(accounts) == 1 else None
 
 
-def register(app: Flask, store: Store):
+def need_account(store: Store, login: AppLogin | None) -> str | None:
+    """current_account, refusing the request if there is a login and it wasn't used."""
+    actor = current_account(store, login)
+    if login and not actor:
+        abort(401)
+    return actor
+
+
+def register(app: Flask, store: Store, login: AppLogin | None = None):
+    def check_owner(actor: str):
+        if not ACCOUNT.fullmatch(actor):
+            abort(404)
+        if login and need_account(store, login) != actor:
+            abort(403)
+
     def as_preferences(actor: str):
         # Brava returns each entry as a JSON string inside the list
         return jsonify([json.dumps({"id": f["id"], "type": f["type"]}, separators=(",", ":"))
@@ -39,19 +57,17 @@ def register(app: Flask, store: Store):
 
     @app.get("/cooking/favorite_cooks/")
     def favorite_cooks():
-        actor = current_account(store)
+        actor = need_account(store, login)
         return jsonify(store.favorites(actor) if actor else [])
 
     @app.get("/<actor>/preferences/favorites")
     def get_favorites(actor):
-        if not ACCOUNT.fullmatch(actor):
-            abort(404)
+        check_owner(actor)
         return as_preferences(actor)
 
     @app.post("/<actor>/preferences/favorites/<any(add, delete):action>")
     def change_favorites(actor, action):
-        if not ACCOUNT.fullmatch(actor):
-            abort(404)
+        check_owner(actor)
         # Insisting on JSON also stops other websites posting here from a browser
         if not request.is_json or (request.content_length or 0) > MAX_BODY:
             abort(400)

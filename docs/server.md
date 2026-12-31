@@ -26,10 +26,10 @@ Works: `GET /publisher/recipev3/` (list, `recipe_ids`, `recipe_type`, paging, `d
   it. It is a frozen copy, so recipe edits made here don't show on it, and it is a 404 until archived.
 
 The account comes from the `Brava-ActorId` header, or is the archived one if there is only one.
-These have **no login yet**: anyone on your network can read and change them. `server.api`, the
-public one, never serves them.
+Set `APP_EMAIL` and `APP_PASSWORD` to put these behind a [sign-in](#local-login). **Until you do,
+anyone on your network can read and change them.** `server.api`, the public one, never serves them.
 
-Not built: Brava login, cook logs and v2 recipes. **Neither the oven nor the app has been tested against this server**, and they will
+Not built: the oven's sign-in, cook logs and v2 recipes. **Neither the oven nor the app has been tested against this server**, and they will
 probably need some of these.
 
 Drafts are not served. Two archived recipes are drafts at Brava, so the API lists 1267 of 1269.
@@ -101,23 +101,32 @@ How it works:
 Set `ANTHROPIC_API_KEY` in the environment (get one at console.anthropic.com). `GENERATE_MODEL`
 overrides the model; it defaults to a current Claude model.
 
-## Local login (planned)
+## Local login
 
-Once the cloud is gone, the oven and app will have to sign in to this server instead.
+Once the cloud is gone, the oven and app will have to sign in to this server instead. The app's
+half is built (`server/login.py`), but **has not been tried with the real app**. The oven's is not.
 
-Known:
+1. Run `tools/archive.py --login` while the cloud is up. It saves Brava's login response (account ID,
+   roles, links), which this server sends back so the app sees the same account.
+2. Set `APP_EMAIL` and `APP_PASSWORD` (8 characters or more) for `server.combined`, and restart it.
+   They are what you type in the app, and need not be your Brava ones. If `recipes.db` holds more
+   than one account, also set `APP_ACCOUNT` to the account ID to use.
 
-- The app sends email and password to `/auth/mobile/token`, then `Authorization: BRAVA-TOKEN <token>`.
-- The token is a random string, not a signed one, so this server can issue its own.
-- `tools/archive.py --login` saves the rest of the login response (account ID, roles, links), so a
-  local login can return the same account and its favorites will match.
-- The oven uses `auth.brava.com`. The same endpoint also accepts `sn` or `serviceName` in place of
-  an email, so the oven probably signs in with its serial number.
+Favorites, private recipes and the home screen then need the token the app gets from
+`POST /auth/mobile/token`. The public catalogue, presets and photos stay open. **The oven can't sign
+in yet, so with this on it can't reach those either.** Leave both unset if the oven needs them.
 
-Still needed, **while the cloud is up**: a capture of the oven signing in (README, step 3). That
-only works if the oven accepts our certificate, and any local login depends on the same thing.
+- 5 failed attempts block that address for 15 minutes, separately from the admin.
+- Tokens don't expire. The 20 newest work, and changing `APP_PASSWORD` cancels them all.
+- Use HTTPS: over plain HTTP the password can be read on the network.
 
-Favorites and private recipes should require this login once it exists.
+Not known: what Brava answers to `GET /auth/mobile/token`, which checks a token. This server sends
+the login response again.
+
+Still needed for the oven, **while the cloud is up**: a capture of it signing in (README, step 3),
+which only works if it accepts our certificate. It uses `auth.brava.com`. The app's endpoint also
+accepts `sn` or `serviceName` in place of an email, so the oven probably signs in with its serial
+number. Approving an oven from the app (`PUT /auth/mobile/xtoken`) is not built.
 
 ## Envoryx on Unraid
 

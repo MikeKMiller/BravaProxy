@@ -1,6 +1,7 @@
 """
 Public, read-only replacement for Brava's recipe API. Has no login and no writes.
-With personal=True (server.combined only) it also serves favorites and private recipes.
+With personal=True (server.combined only) it also serves favorites, private recipes and
+the home screen, and the app's sign-in if one is set up (see login.py).
 
     gunicorn --threads 8 server.api:app
 """
@@ -9,7 +10,9 @@ import os
 from urllib.parse import urlencode
 
 from flask import Flask, Response, abort, jsonify, request, send_file
+from werkzeug.middleware.proxy_fix import ProxyFix
 
+from . import login as app_login
 from . import personal as accounts
 from .store import Store, sniff_image
 
@@ -44,11 +47,16 @@ def create_app(store: Store | None = None, personal: bool = False) -> Flask:
     app = Flask(__name__, static_folder=None)
     app.json.sort_keys = False
     store = store or Store(writable=personal)
+    login = app_login.AppLogin.from_env(store) if personal else None
     if personal:
-        accounts.register(app, store)
+        accounts.register(app, store, login)
+        if os.environ.get("TRUST_PROXY") == "1":  # failed sign-ins are counted per address
+            app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+    if login:
+        app_login.register(app, login)
 
     def own_recipes() -> list[dict]:
-        actor = accounts.current_account(store) if personal else None
+        actor = accounts.current_account(store, login) if personal else None
         return store.own_recipes(actor) if actor else []
 
     def base_url() -> str:
@@ -66,6 +74,8 @@ def create_app(store: Store | None = None, personal: bool = False) -> Flask:
     def recipes():
         found = store.snapshot().published()
         if request.args.get("owner", "").lower() == "true":
+            if personal:
+                accounts.need_account(store, login)
             found = own_recipes()
         elif "recipe_ids" in request.args:
             found = found + own_recipes()
@@ -103,7 +113,7 @@ def create_app(store: Store | None = None, personal: bool = False) -> Flask:
     if personal:
         @app.get("/publisher/v3/home/")
         def home_screen():
-            actor = accounts.current_account(store)
+            actor = accounts.need_account(store, login)
             page = store.home_screen(actor) if actor else None
             if page is None:
                 abort(404)
@@ -122,6 +132,10 @@ def create_app(store: Store | None = None, personal: bool = False) -> Flask:
     @app.get("/healthz")
     def health():
         return jsonify({"recipes": len(store.snapshot().published())})
+
+    @app.errorhandler(401)
+    def not_signed_in(_):
+        return jsonify({"detail": "Sign in first."}), 401
 
     @app.errorhandler(404)
     def not_found(_):
