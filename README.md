@@ -1,18 +1,37 @@
 # BravaProxy
 
-Local proxy to intercept, archive, and eventually replace Brava's cloud services.
+Brava shut the company down, and its cloud is fading: the device link
+(`devicenet.brava.com`) has been down for months. This project keeps a Brava oven
+useful by capturing what it talks to, archiving the recipes, and standing up a local
+replacement for the parts of the cloud that matter.
+
+## What's here
+
+| Part | What it does |
+|---|---|
+| **Capture proxy** (`proxy/`) | A mitmproxy addon that records the oven's and app's traffic to `capture.db`, and can hand `devicenet.brava.com` to our own device link |
+| **Archiver** (`tools/archive.py`) | Saves Brava's recipe catalogue, presets, your favorites and account into `recipes.db`, and photos into files |
+| **Recipe server** (`server/`) | Serves the archive in Brava's API format, with a private page to edit recipes, cook alerts, our own device link, and AI recipe generation. See [docs/server.md](docs/server.md) |
+| **DNS tool** (`tools/technitium.py`) | Points the oven's Brava hostnames at this machine, through Technitium |
+| **Oven scanner** (`tools/ovenscan.py`) | Checks whether the oven exposes a shell or debug port on the network |
 
 ## Architecture
 
 ```
-[Android App / Brava Oven]
-        |  (DNS or WiFi proxy)
-        v
-[This machine — mitmproxy :8080]
-        |  (logs everything to capture.db)
-        v
-[Brava Cloud Servers]  ← still live during capture phase
+Capture — learn what the oven and app send, while Brava is still up:
+
+  [Oven / App] --DNS or WiFi proxy--> [mitmproxy] --> [Brava Cloud]
+                                           |
+                                    logs to capture.db
+
+Replace — serve the archive from this machine instead:
+
+  [Oven / App] --DNS override--> [recipe server]
+                                   recipes, favorites, alerts,
+                                   our device link, AI recipes
 ```
+
+API details are in [docs/api.md](docs/api.md); the server in [docs/server.md](docs/server.md).
 
 ## Setup
 
@@ -34,7 +53,7 @@ pip install -r requirements.txt
 
 ### 3. Oven: DNS redirect
 
-Hosts the oven calls, from the Technitium log in `brava_query_logs.csv`:
+Hosts the oven calls (from its Technitium query log):
 
 | Host | Likely purpose |
 |------|----------------|
@@ -52,6 +71,9 @@ Hosts the oven calls, from the Technitium log in `brava_query_logs.csv`:
    as Administrator. It pinned IPs that Brava has since rotated.
 4. Allow inbound TCP 443 through Windows Firewall, then as Administrator run `.\start-appliance.ps1`.
 5. Run `python tools/technitium.py override`, then power-cycle the oven so it drops cached DNS.
+   It reads the oven's recent lookups from Technitium's live API; to work from an exported query
+   log instead, save it as `brava_query_logs.csv` in the project root (it is gitignored) and run
+   `python tools/technitium.py analyze` first.
 6. Use the oven, then run `python proxy/viewer.py tls`:
    - **READABLE**: the oven accepts our certificate and its traffic is in `capture.db`.
    - **REJECTED OUR CERT**: the oven checks certificates. After 3 rejections per host the proxy
@@ -132,5 +154,9 @@ Unraid and for a public server: [docs/server.md](docs/server.md).
 |-------|--------|------|
 | 1: Capture | **In progress** | Find out whether the oven accepts our certificate; record its traffic |
 | 2: Archive | Done | Catalogue, photos, presets and v2 recipes |
-| 3: Local server | **In progress** | Recipe API and management page work; alerts and a live link are built; login and home are not, and no oven has been tested. Plan for login: [docs/server.md](docs/server.md#local-login-planned) |
+| 3: Local server | **In progress** | Recipe API, management page, favorites, alerts and our own live link all work and are tested; login and the home screen are not built. Plan for login: [docs/server.md](docs/server.md#local-login-planned) |
 | 4: New recipes | **In progress** | Generate recipes, cook program included, with Claude (admin: Generate with AI) |
+
+The code and its tests run here; what is left needs the real oven on its network: the certificate
+check (`proxy/viewer.py tls`), the port scan (`tools/ovenscan.py`), and the live link against the
+oven. No oven has been tested against any of this yet.
