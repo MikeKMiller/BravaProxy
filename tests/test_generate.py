@@ -86,6 +86,10 @@ def test_temperatures_and_times_are_clamped(store):
     (json.dumps(spec(cook=[{"type": "pro_cook", "seconds": 1, "heaters": [1, 2, 3]}])), "six"),
     (json.dumps(spec(cook=[{"type": "sear", "seconds": 1, "sear_zones": [True]}])), "six"),
     (json.dumps(spec(cook="nope")), "list"),
+    (json.dumps(spec(ingredients=5)), "ingredients must be a list"),
+    (json.dumps(spec(instructions=5)), "instructions must be a list"),
+    (json.dumps(spec(cook=[{"type": []}])), "unknown cook step"),
+    (json.dumps(spec(cook=[{"type": "rest", "seconds": 10 ** 400}])), "number"),
     (json.dumps(spec(cook=[{"type": "bake", "temp_f": "hot"}])), "number"),
 ])
 def test_bad_specs_are_rejected(store, bad, where):
@@ -93,6 +97,21 @@ def test_bad_specs_are_rejected(store, bad, where):
         generate.build(store, "x", Fake(bad))
     assert where in str(e.value)
     assert store.snapshot().recipes == {}  # nothing saved on failure
+
+
+@pytest.mark.parametrize("amount", [10 ** 400, float("inf"), float("nan"), True, "two"])
+def test_unusable_quantities_are_left_blank(store, amount):
+    rid = generate.build(store, "x", Fake(json.dumps(spec(ingredients=[{"quantity": amount, "name": "salt"}]))))
+    assert store.snapshot().recipes[rid]["instruction_sets"][0]["ingredients"][0]["quantity"] is None
+
+
+def test_failed_validation_is_a_clear_error(store, monkeypatch):
+    def refuse(recipe):
+        raise ValueError("time must be between 0 and 10 hours")
+    monkeypatch.setattr(editing, "validate", refuse)
+    with pytest.raises(generate.GenerateError, match="between 0 and 10 hours"):
+        generate.build(store, "x", Fake(json.dumps(spec())))
+    assert store.snapshot().recipes == {}
 
 
 def test_too_many_steps(store):

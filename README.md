@@ -131,7 +131,7 @@ This writes `recipes.db`. Run it before adding the DNS override. `recipes.db` is
 the recipes and photos are Brava's and their users' content, so don't publish it.
 
 `--login` also saves presets, older v2 recipes and your account: favorites, private recipes, cook
-history, preferences and profile, stored under your Brava account ID. It uses `BRAVA_USER` and `BRAVA_PASS` from the
+history, preferences, profile and the app's home screen, stored under your Brava account ID. It uses `BRAVA_USER` and `BRAVA_PASS` from the
 environment or `.env`, or asks for them. The final summary lists anything missing. A full run on
 2026-12-30 saved 1269 recipes, 1105 photos, 134 presets and 973 v2 recipes (2.4 GB). Leave `--login` off to save only the public catalogue. API details: [docs/api.md](docs/api.md).
 

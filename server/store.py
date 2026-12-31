@@ -95,7 +95,7 @@ def save_photo(folder: Path, iid: str, data: bytes) -> str:
     """Write a photo as <id>.<type> and return the file name. Never leaves a partial file."""
     name = f"{iid}.{PHOTO_TYPES.get(sniff_image(data), 'bin')}"
     path = folder / name
-    if not (path.is_file() and path.stat().st_size == len(data)):
+    if not (path.is_file() and path.stat().st_size == len(data) and path.read_bytes() == data):
         folder.mkdir(parents=True, exist_ok=True)
         partial = folder / f"{name}.{uuid.uuid4().hex}.partial"
         try:
@@ -301,6 +301,12 @@ class Store:
             self.recipes_db, "account",
             "SELECT json FROM account WHERE actor_id = ? AND kind = 'own_recipe' ORDER BY id",
             (actor,))]
+
+    def home_screen(self, actor: str) -> dict | list | None:
+        """Brava's home screen as archived for this account."""
+        rows = self._rows(self.recipes_db, "account",
+                          "SELECT json FROM account WHERE actor_id = ? AND kind = 'home'", (actor,))
+        return json.loads(rows[0][0]) if rows else None
 
     def preset_name(self, preset_id: str) -> str | None:
         for (j,) in self._rows(self.recipes_db, "extras",

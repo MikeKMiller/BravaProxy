@@ -12,7 +12,7 @@ sys.path.insert(0, str(__import__("pathlib").Path(__file__).parent.parent / "too
 import archive  # noqa: E402
 
 from server import admin, api, editing
-from server.store import Store, image_id
+from server.store import Store, image_id, save_photo
 
 PASSWORD = "correct horse battery"
 PHOTO = "https://photos.example/1.jpg"
@@ -347,6 +347,13 @@ def test_archive_skips_non_images(paths, tmp_path, monkeypatch):
     assert files == [image_id("https://images.bravacontent.com/good.jpg") + ".jpg"]
 
 
+def test_damaged_photo_of_the_same_size_is_replaced(tmp_path):
+    name = save_photo(tmp_path, "a", JPEG)
+    (tmp_path / name).write_bytes(b"\0" * len(JPEG))
+    assert save_photo(tmp_path, "a", JPEG) == name
+    assert (tmp_path / name).read_bytes() == JPEG
+
+
 def test_extracting_photos(paths, make, public, tmp_path, monkeypatch):
     make()  # creates edits.db
     upload = JPEG + b"upload"
@@ -523,6 +530,33 @@ def test_own_recipes_only_for_their_account(home):
     assert home.get("/publisher/recipev3/?owner=true", headers=other).get_json()["count"] == 0
     assert home.get("/publisher/recipev3/77/", headers=other).status_code == 404
     assert 77 not in [r["id"] for r in home.get("/publisher/recipev3/").get_json()["results"]]
+
+
+def test_home_screen_is_archived_then_replayed(home, paths, public, monkeypatch):
+    assert home.get("/publisher/v3/home/").status_code == 404  # nothing archived yet
+    page = {"sections": [{"title": "For you", "items": [{"id": 1, "photo": PHOTO}]}]}
+    asked = []
+
+    class Reply:
+        def __init__(self, body): self.body = body
+        def json(self): return self.body
+
+    class Session:
+        headers = {"Brava-ActorId": ME}
+    db = sqlite3.connect(paths[0])
+    monkeypatch.setattr(archive, "fetch", lambda s, url: asked.append(url) or Reply(page))
+    archive.archive_home(db, Session())
+    assert asked == ["https://api-94063.brava.com/publisher/v3/home/"]
+    monkeypatch.setattr(archive, "fetch", lambda s, url: Reply({}))
+    with pytest.raises(RuntimeError):  # an empty reply must not replace a good copy
+        archive.archive_home(db, Session())
+    db.close()
+
+    got = home.get("/publisher/v3/home/").get_json()
+    assert got["sections"][0]["title"] == "For you"
+    assert got["sections"][0]["items"][0]["photo"] == "http://localhost/images/" + image_id(PHOTO)
+    assert home.get("/publisher/v3/home/", headers={"Brava-ActorId": OTHER}).status_code == 404
+    assert public.get("/publisher/v3/home/").status_code == 404
 
 
 def test_public_api_never_serves_personal_data(home, public):
