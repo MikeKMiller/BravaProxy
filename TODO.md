@@ -15,7 +15,7 @@ none of them can be tested without the oven.
   to see whether the oven exposes a shell or debug port we could use to install a cert or
   change its servers directly.
 - [ ] **Capture the oven signing in** at `auth.brava.com`, while Brava's cloud is still up.
-  Needed to build local login, and it only works if the cert check above succeeds.
+  Needed to build the oven's local login, and it only works if the cert check above succeeds.
 - [ ] **Live link against the real oven.** Set `LINK_PORT` on the server and `LINK_SERVER`
   on the capture PC, approve the oven in the admin Alerts page, and confirm telemetry and
   alerts arrive. So far tested only with an imitation oven.
@@ -41,10 +41,11 @@ none of them can be tested without the oven.
 
 ## Code still to build
 
-- [ ] **Local login** for the oven and app (depends on the sign-in capture above). Plan in
-  [docs/server.md](docs/server.md#local-login-planned).
-- [ ] **Gate favorites and private recipes behind login** once login exists. Today anyone on
-  the network can read and change them in the combined (home) server.
+- [ ] **Local login for the oven** (depends on the sign-in capture above). See
+  [docs/server.md](docs/server.md#local-login).
+- [ ] **Try the app's local login with the real app.** Built from the app's code and tested only
+  with imitation requests. Set `APP_EMAIL` and `APP_PASSWORD`; until then, favorites, private
+  recipes and the home screen stay open to anyone on the network.
 
 ## Smaller fixes (not blocking)
 

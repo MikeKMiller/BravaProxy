@@ -1,6 +1,7 @@
 """
 API and admin in one app, for a home network. The admin is at /admin. Also serves
-favorites and private recipes without a login (see personal.py), so keep it at home.
+favorites and private recipes, which need a sign-in only if one is set up (see login.py),
+so keep it at home.
 
     gunicorn --threads 8 server.combined:app
 
