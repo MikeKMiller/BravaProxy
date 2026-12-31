@@ -86,11 +86,18 @@ def test_temperatures_and_times_are_clamped(store):
     (json.dumps(spec(cook=[{"type": "pro_cook", "seconds": 1, "heaters": [1, 2, 3]}])), "six"),
     (json.dumps(spec(cook=[{"type": "sear", "seconds": 1, "sear_zones": [True]}])), "six"),
     (json.dumps(spec(cook="nope")), "list"),
+    (json.dumps(spec(cook=[{"type": "bake", "temp_f": 350}])), "bake step has no time"),
+    (json.dumps(spec(cook=[{"type": "rest", "seconds": 0}])), "rest step has no time"),
+    (json.dumps(spec(cook=[{"type": "bake", "seconds": 60}])), "bake step has no temperature"),
+    (json.dumps(spec(cook=[{"type": "preheat", "temp_f": None}])), "preheat step has no temperature"),
+    (json.dumps(spec(cook=[{"type": "pro_cook", "seconds": 60}])), "no heaters on"),
+    (json.dumps(spec(cook=[{"type": "pro_cook", "seconds": 60, "heaters": [0] * 6}])), "no heaters on"),
+    (json.dumps(spec(cook=[{"type": "sear", "seconds": 60}])), "no zones on"),
     (json.dumps(spec(ingredients=5)), "ingredients must be a list"),
     (json.dumps(spec(instructions=5)), "instructions must be a list"),
     (json.dumps(spec(cook=[{"type": []}])), "unknown cook step"),
     (json.dumps(spec(cook=[{"type": "rest", "seconds": 10 ** 400}])), "number"),
-    (json.dumps(spec(cook=[{"type": "bake", "temp_f": "hot"}])), "number"),
+    (json.dumps(spec(cook=[{"type": "bake", "seconds": 60, "temp_f": "hot"}])), "number"),
 ])
 def test_bad_specs_are_rejected(store, bad, where):
     with pytest.raises(generate.GenerateError) as e:

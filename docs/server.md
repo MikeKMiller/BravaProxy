@@ -92,8 +92,8 @@ How it works:
   `pro_cook`, `pause`, `rest` and so on). Temperatures come back in Fahrenheit and are converted,
   and every time, temperature and heater value is clamped to the oven-safe range.
 - The draft then passes through the same `validate()` gate as a hand-edited recipe. Out-of-range
-  numbers have already been clamped by then; a reply with the wrong shape is refused with a message
-  and nothing is saved.
+  numbers have already been clamped by then; a reply with the wrong shape, or a cook step missing its
+  time, temperature or heat, is refused with a message and nothing is saved.
 - **The cook program runs real heaters.** A plausible program can still be wrong, so the first
   instruction on every generated recipe reminds you to check its times and temperatures before you
   cook, and nothing is published until you tick Published.

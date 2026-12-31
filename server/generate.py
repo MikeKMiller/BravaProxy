@@ -163,9 +163,16 @@ def _cook_step(raw: dict) -> dict:
         raise GenerateError(f"unknown cook step type: {kind!r}.")
     fields = STEP_SHAPES[kind]
     step = {"type": kind, "version": 3}
-    if "fixedTime" in fields and raw.get("seconds") is not None:
+    # An incomplete step is refused, not guessed at: these programs run real heaters.
+    if "fixedTime" in fields:
+        if raw.get("seconds") is None:
+            raise GenerateError(f"a {kind} step has no time.")
         step["fixedTime"] = int(_clamp(raw["seconds"], 0, editing.MAX_SECONDS, "seconds"))
-    if "airHoldTemp" in fields and raw.get("temp_f") is not None:
+        if not step["fixedTime"]:
+            raise GenerateError(f"a {kind} step has no time.")
+    if "airHoldTemp" in fields:
+        if raw.get("temp_f") is None:
+            raise GenerateError(f"a {kind} step has no temperature.")
         celsius = (_clamp(raw["temp_f"], -40, 572, "temp_f") - 32) * 5 / 9
         step["airHoldTemp"] = _clamp(celsius, 0, editing.MAX_TEMP_C, "temp_f")
     if "heaterVector" in fields:
@@ -173,11 +180,15 @@ def _cook_step(raw: dict) -> dict:
         if not isinstance(vec, list) or len(vec) != 6:
             raise GenerateError("heaters must be six values.")
         step["heaterVector"] = [_clamp(v, 0, 100, "heater power") for v in vec]
+        if not any(step["heaterVector"]):
+            raise GenerateError(f"a {kind} step has no heaters on.")
     if "searZones" in fields:
         zones = raw.get("sear_zones") or [False] * 6
         if not isinstance(zones, list) or len(zones) != 6:
             raise GenerateError("sear_zones must be six values.")
         step["searZones"] = [1 if v else 0 for v in zones]
+        if not any(step["searZones"]):
+            raise GenerateError(f"a {kind} step has no zones on.")
     comment = raw.get("comment")
     if comment or kind == "pause":
         step["comment"] = str(comment or "")
