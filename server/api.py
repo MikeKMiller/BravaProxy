@@ -100,6 +100,15 @@ def create_app(store: Store | None = None, personal: bool = False) -> Flask:
             abort(404)
         return jsonify(render(r))
 
+    if personal:
+        @app.get("/publisher/v3/home/")
+        def home_screen():
+            actor = accounts.current_account(store)
+            page = store.home_screen(actor) if actor else None
+            if page is None:
+                abort(404)
+            return jsonify(store.local_photos(page, base_url()))
+
     @app.get("/cooking/preset/")
     def presets():
         ids = request.args.get("preset_ids")

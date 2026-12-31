@@ -22,6 +22,12 @@ none of them can be tested without the oven.
 - [ ] **First real AI generation.** Set `ANTHROPIC_API_KEY`, generate a recipe, and review
   the cook program on the edit page before trusting it.
 
+## Needs Brava's cloud, while it is still up
+
+- [ ] **Save the home screen.** Re-run `python tools/archive.py --login`, before turning on the DNS
+  override. Earlier runs did not save it. The server replays the saved copy at
+  `/publisher/v3/home/`; this has only been tested with made-up data, so check that the app shows it.
+
 ## Housekeeping (do before the risky commands)
 
 - [ ] **Before `git pull` on your PC:** back up `brava_query_logs.csv`,
@@ -37,16 +43,10 @@ none of them can be tested without the oven.
 
 - [ ] **Local login** for the oven and app (depends on the sign-in capture above). Plan in
   [docs/server.md](docs/server.md#local-login-planned).
-- [ ] **Home screen endpoint** (`Pub/v3/home/`): not built.
 - [ ] **Gate favorites and private recipes behind login** once login exists. Today anyone on
   the network can read and change them in the combined (home) server.
 
 ## Smaller fixes (not blocking)
 
-- [ ] `assemble()` can raise a `ValueError` from `validate()` that the admin generate route
-  does not catch, so an out-of-range AI recipe surfaces as a 500 instead of a clean message.
-- [ ] `docs/server.md` says generated out-of-range values are "rejected rather than saved,"
-  but most are clamped. Minor wording fix.
-- [ ] `save_photo()` in `server/store.py` has a size-only validation check (review nit).
 - [ ] Optional: `brava_query_logs.csv` (internal IPs, DNS history) is still in the public
   repo's git history. Left in place by choice; noted here for completeness.

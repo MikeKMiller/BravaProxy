@@ -22,12 +22,14 @@ Works: `GET /publisher/recipev3/` (list, `recipe_ids`, `recipe_type`, paging, `d
 - **Favorites**: `GET /cooking/favorite_cooks/`, `GET /<account>/preferences/favorites`, and `POST`
   to its `add` and `delete`. Changes are kept in `edits.db` and survive re-running the archiver.
 - **Your private recipes**: `GET /publisher/recipev3/?owner=true`.
+- **The app's home screen**: `GET /publisher/v3/home/`, replayed as `tools/archive.py --login` saved
+  it. It is a frozen copy, so recipe edits made here don't show on it, and it is a 404 until archived.
 
 The account comes from the `Brava-ActorId` header, or is the archived one if there is only one.
 These have **no login yet**: anyone on your network can read and change them. `server.api`, the
 public one, never serves them.
 
-Not built: Brava login, the home screen, cook logs and v2 recipes. **Neither the oven nor the app has been tested against this server**, and they will
+Not built: Brava login, cook logs and v2 recipes. **Neither the oven nor the app has been tested against this server**, and they will
 probably need some of these.
 
 Drafts are not served. Two archived recipes are drafts at Brava, so the API lists 1267 of 1269.
@@ -89,8 +91,9 @@ How it works:
 - The cook program is assembled from known step types (`preheat`, `bake`, `fry`, `sear`,
   `pro_cook`, `pause`, `rest` and so on). Temperatures come back in Fahrenheit and are converted,
   and every time, temperature and heater value is clamped to the oven-safe range.
-- The draft then passes through the same `validate()` gate as a hand-edited recipe, so anything out
-  of range is rejected rather than saved.
+- The draft then passes through the same `validate()` gate as a hand-edited recipe. Out-of-range
+  numbers have already been clamped by then; a reply with the wrong shape, or a cook step missing its
+  time, temperature or heat, is refused with a message and nothing is saved.
 - **The cook program runs real heaters.** A plausible program can still be wrong, so the first
   instruction on every generated recipe reminds you to check its times and temperatures before you
   cook, and nothing is published until you tick Published.

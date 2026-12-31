@@ -9,7 +9,8 @@ Usage:
     python tools/archive.py                 # all recipes, no images
     python tools/archive.py --images        # also download recipe photos
     python tools/archive.py --login         # also save presets, v2 recipes and your account:
-                                            # favorites, own recipes, cook history, preferences
+                                            # favorites, own recipes, cook history, preferences,
+                                            # home screen
     python tools/archive.py --limit 50      # quick trial
     python tools/archive.py --extract-images  # move photos inside recipes.db out to files
     python tools/archive.py --stats         # summarize recipes.db
@@ -93,7 +94,7 @@ def open_db() -> sqlite3.Connection:
             PRIMARY KEY (actor_id, type, id)
         );
         -- kind: 'own_recipe', 'cooklog', 'downloaded', 'preferences', 'identity' (the
-        -- login response without its token), 'profile' or 'shop_account'
+        -- login response without its token), 'profile', 'shop_account' or 'home'
         CREATE TABLE IF NOT EXISTS account (
             actor_id TEXT, kind TEXT, id TEXT, json TEXT NOT NULL, fetched_at TEXT NOT NULL,
             PRIMARY KEY (actor_id, kind, id)
@@ -292,6 +293,14 @@ def archive_settings(db, session):
         save_account(db, session, kind, [("all", fetch(session, url).json())])
 
 
+def archive_home(db, session):
+    """The app's home screen, kept exactly as Brava sends it."""
+    page = fetch(session, f"{API}/publisher/v3/home/").json()
+    if not page or not isinstance(page, (dict, list)):
+        raise RuntimeError("unexpected response from the home screen endpoint")
+    save_account(db, session, "home", [("all", page)])
+
+
 def archive_list(db, session, kind: str, path: str, save=None, **extra):
     """Save every item of a list endpoint. How these lists page is not confirmed,
     so accept a plain list or {results, next}."""
@@ -358,6 +367,7 @@ def archive_private(db, session):
         ("your own recipes", lambda: archive_list(
             db, session, "own_recipe", "/publisher/recipev3/", personal, owner="true")),
         ("account and preferences", lambda: archive_settings(db, session)),
+        ("home screen", lambda: archive_home(db, session)),
         ("cook history", lambda: archive_list(
             db, session, "cooklog", "/cooking/cooklogs/", personal)),
         ("preset list", lambda: archive_list(db, session, "preset_list", "/cooking/preset/")),

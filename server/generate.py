@@ -12,6 +12,7 @@ Set ANTHROPIC_API_KEY in the environment. GENERATE_MODEL overrides the model.
 """
 
 import json
+import math
 import os
 import urllib.error
 import urllib.request
@@ -129,24 +130,49 @@ def _spec(text: str) -> dict:
 def _clamp(value, low, high, what: str) -> float:
     try:
         n = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise GenerateError(f"{what} must be a number.") from None
     if n != n:  # NaN
         raise GenerateError(f"{what} must be a number.")
     return max(low, min(high, n))
 
 
+def _list(spec: dict, key: str) -> list:
+    value = spec.get(key) or []
+    if not isinstance(value, list):
+        raise GenerateError(f"{key} must be a list.")
+    return value
+
+
+def _quantity(value) -> float | None:
+    """An ingredient amount, or None when it isn't a usable number."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        n = float(value)
+    except OverflowError:
+        return None
+    return n if math.isfinite(n) else None
+
+
 def _cook_step(raw: dict) -> dict:
     if not isinstance(raw, dict):
         raise GenerateError("each cook step must be an object.")
     kind = raw.get("type")
-    if kind not in STEP_SHAPES:
+    if not isinstance(kind, str) or kind not in STEP_SHAPES:
         raise GenerateError(f"unknown cook step type: {kind!r}.")
     fields = STEP_SHAPES[kind]
     step = {"type": kind, "version": 3}
-    if "fixedTime" in fields and raw.get("seconds") is not None:
+    # An incomplete step is refused, not guessed at: these programs run real heaters.
+    if "fixedTime" in fields:
+        if raw.get("seconds") is None:
+            raise GenerateError(f"a {kind} step has no time.")
         step["fixedTime"] = int(_clamp(raw["seconds"], 0, editing.MAX_SECONDS, "seconds"))
-    if "airHoldTemp" in fields and raw.get("temp_f") is not None:
+        if not step["fixedTime"]:
+            raise GenerateError(f"a {kind} step has no time.")
+    if "airHoldTemp" in fields:
+        if raw.get("temp_f") is None:
+            raise GenerateError(f"a {kind} step has no temperature.")
         celsius = (_clamp(raw["temp_f"], -40, 572, "temp_f") - 32) * 5 / 9
         step["airHoldTemp"] = _clamp(celsius, 0, editing.MAX_TEMP_C, "temp_f")
     if "heaterVector" in fields:
@@ -154,11 +180,15 @@ def _cook_step(raw: dict) -> dict:
         if not isinstance(vec, list) or len(vec) != 6:
             raise GenerateError("heaters must be six values.")
         step["heaterVector"] = [_clamp(v, 0, 100, "heater power") for v in vec]
+        if not any(step["heaterVector"]):
+            raise GenerateError(f"a {kind} step has no heaters on.")
     if "searZones" in fields:
         zones = raw.get("sear_zones") or [False] * 6
         if not isinstance(zones, list) or len(zones) != 6:
             raise GenerateError("sear_zones must be six values.")
         step["searZones"] = [1 if v else 0 for v in zones]
+        if not any(step["searZones"]):
+            raise GenerateError(f"a {kind} step has no zones on.")
     comment = raw.get("comment")
     if comment or kind == "pause":
         step["comment"] = str(comment or "")
@@ -173,17 +203,16 @@ def assemble(spec: dict, rid: int, setup_id: int) -> dict:
     recipe["flavor_text"] = str(spec.get("flavor_text") or "")
 
     iset = recipe["instruction_sets"][0]
-    for n, ing in enumerate(spec.get("ingredients") or []):
+    for n, ing in enumerate(_list(spec, "ingredients")):
         if not isinstance(ing, dict):
             raise GenerateError("each ingredient must be an object.")
-        qty = ing.get("quantity")
         iset["ingredients"].append({
             "id": n + 1, "order": n, "header": False, "ingredient": None,
             "ingredient_description": None, "ingredient_name": str(ing.get("name") or ""),
-            "quantity": float(qty) if isinstance(qty, (int, float)) and not isinstance(qty, bool) else None,
+            "quantity": _quantity(ing.get("quantity")),
             "unit": (str(ing["unit"]) if ing.get("unit") else None)})
 
-    steps = [{"title": REVIEW_NOTE, "text": ""}] + list(spec.get("instructions") or [])
+    steps = [{"title": REVIEW_NOTE, "text": ""}] + _list(spec, "instructions")
     for n, st in enumerate(steps):
         if not isinstance(st, dict):
             raise GenerateError("each instruction must be an object.")
@@ -193,13 +222,14 @@ def assemble(spec: dict, rid: int, setup_id: int) -> dict:
             "description_html": editing.render_markdown(text) if text else "",
             "image": None, "gen_image_id": None, "image_prompt": None})
 
-    cook = spec.get("cook") or []
-    if not isinstance(cook, list):
-        raise GenerateError("cook must be a list of steps.")
+    cook = _list(spec, "cook")
     if len(cook) > MAX_STEPS:
         raise GenerateError(f"too many cook steps (limit {MAX_STEPS}).")
     recipe["setups"][0]["custom_cook"]["procedure"]["steps"] = [_cook_step(s) for s in cook]
-    editing.validate(recipe)
+    try:
+        editing.validate(recipe)
+    except ValueError as e:
+        raise GenerateError(f"The AI recipe was not usable: {e}.") from None
     return recipe
 
 
